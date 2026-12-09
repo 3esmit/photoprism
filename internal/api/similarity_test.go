@@ -1,0 +1,30 @@
+package api
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TestSimilarity exercises library visibility, catalog, query validation and conflict responses.
+func TestSimilarity(t *testing.T) {
+	app, router, conf := NewApiTest()
+	Similarity(router)
+	old := conf.Settings().Features.Library
+	t.Cleanup(func() { conf.Settings().Features.Library = old })
+	conf.Settings().Features.Library = true
+	response := PerformRequest(app, "GET", "/api/v1/similarity")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), "chromaprint")
+	require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+	require.Equal(t, http.StatusBadRequest, PerformRequestWithBody(app, "POST", "/api/v1/similarity/groups", `{"Minimum":{"pdq":120},"Quorum":1}`).Code)
+	require.Equal(t, http.StatusOK, PerformRequestWithBody(app, "POST", "/api/v1/similarity/groups", `{"Minimum":{"sha1":100},"Quorum":1}`).Code)
+	require.Equal(t, http.StatusBadRequest, PerformRequestWithBody(app, "POST", "/api/v1/similarity/scans/unknown", `{"Minimum":90}`).Code)
+	require.Equal(t, http.StatusOK, PerformRequest(app, "DELETE", "/api/v1/similarity/scans/pdq").Code)
+	require.Equal(t, http.StatusOK, PerformRequest(app, "GET", "/api/v1/similarity/stacks").Code)
+	require.Equal(t, http.StatusConflict, PerformRequestWithBody(app, "POST", "/api/v1/similarity/stacks", `{"Filter":{"Minimum":{"sha1":100},"Quorum":1},"Versions":["old"]}`).Code)
+	require.Equal(t, http.StatusConflict, PerformRequest(app, "DELETE", "/api/v1/similarity/stacks/missing").Code)
+	conf.Settings().Features.Library = false
+	require.NotEqual(t, http.StatusOK, PerformRequest(app, "GET", "/api/v1/similarity").Code)
+}

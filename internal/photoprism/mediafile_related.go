@@ -154,7 +154,7 @@ func (m *MediaFile) RelatedFiles(stripSequence bool) (result RelatedFiles, err e
 		}
 
 		switch {
-		case result.Main == nil && f.IsPreviewImage():
+		case f.IsPreviewImage() && (result.Main == nil || result.Main.IsAudio()):
 			result.Main = f
 		case f.IsPreviewImage() && result.Main.CheckType() != nil:
 			result.Main = f
@@ -174,6 +174,8 @@ func (m *MediaFile) RelatedFiles(stripSequence bool) (result RelatedFiles, err e
 		case f.IsHeif():
 			setMain()
 		case f.IsImage() && !f.IsPreviewImage() && !f.IsThumb():
+			setMain()
+		case f.IsAudio() && result.Main == nil:
 			setMain()
 		case f.IsVideo() && !isHeic:
 			setMain()

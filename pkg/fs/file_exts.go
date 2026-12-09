@@ -21,6 +21,7 @@ type FileExtensionList []FileExtension
 // name and type are searched in this order; the default extension of each type (Type.DefaultExt) comes first.
 var ExtensionList = FileExtensionList{
 	{ExtZip, ArchiveZip},
+	{".mp3", AudioMP3}, {".flac", AudioFLAC}, {".wav", AudioWAV}, {".m4a", AudioM4A}, {".oga", AudioOgg}, {".opus", AudioOpus},
 	{ExtPDF, DocumentPDF}, // .pdf
 	{ExtJpeg, ImageJpeg},  // .jpg
 	{".jpeg", ImageJpeg},

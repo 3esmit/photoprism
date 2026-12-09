@@ -364,7 +364,7 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 				file.FilePrimary = true
 			}
 		} else {
-			file.FilePrimary = m.IsPreviewImage()
+			file.FilePrimary = m.IsPreviewImage() || m.IsAudio()
 		}
 	}
 
@@ -424,7 +424,7 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 		// New and non-primary files can be skipped when updating faces only.
 		result.Status = IndexSkipped
 		return result
-	} else if (o.DetectFaces || o.ImportFaceTags) && file.FilePrimary {
+	} else if (o.DetectFaces || o.ImportFaceTags) && file.FilePrimary && !m.IsAudio() {
 		// Process primary-file faces when AI detection and/or XMP face-tag import
 		// is enabled. XMP import is independent of AI detection, so it still runs
 		// when face detection is disabled or deferred to a background worker.
@@ -876,6 +876,14 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 
 		// Set photo media type to "document".
 		photo.SetMediaType(media.Document, entity.SrcAuto)
+	case m.IsAudio():
+		if file.FilePrimary {
+			photo.SetMediaType(media.Audio, entity.SrcFile)
+		}
+		if data := m.MetaData(); data.Error == nil {
+			file.SetDuration(data.Duration)
+			file.FileCodec = data.Codec
+		}
 	case m.IsVideo():
 		if data := m.MetaData(); data.Error == nil {
 			photo.SetTitle(data.Title, entity.SrcMeta)
@@ -1007,7 +1015,7 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 		primaryFile = file
 
 		// Classify images if the run enables automatic labels.
-		if o.GenerateLabels {
+		if o.GenerateLabels && !m.IsAudio() {
 			labels = m.GenerateLabels(entity.SrcAuto)
 
 			// Append labels from other sources such as face detection.
@@ -1020,7 +1028,7 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 
 		// Decouple NSFW detection from label generation.
 		if !photoExists {
-			if isNSFW || o.DetectNsfw && detectNsfwOnIndex(m) {
+			if isNSFW || o.DetectNsfw && !m.IsAudio() && detectNsfwOnIndex(m) {
 				photo.PhotoPrivate = true
 			}
 		}
@@ -1058,7 +1066,7 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 
 		locKeywords, locLabels = photo.UpdateLocation()
 		labels = append(labels, locLabels...)
-	} else if !photoExists && o.DetectNsfw && !m.IsPreviewImage() {
+	} else if !photoExists && o.DetectNsfw && !m.IsAudio() && !m.IsPreviewImage() {
 		// A new photo whose main file is not a preview image is checked using its preview, since that is
 		// indexed afterwards as a related file of a photo that then exists.
 		if preview, previewErr := m.PreviewImage(); previewErr != nil {

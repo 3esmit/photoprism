@@ -14,6 +14,16 @@ const (
 	ArchiveZip Type = "zip"
 )
 
+// Supported standalone audio formats.
+const (
+	AudioMP3  Type = "mp3"
+	AudioFLAC Type = "flac"
+	AudioWAV  Type = "wav"
+	AudioM4A  Type = "m4a"
+	AudioOgg  Type = "oga"
+	AudioOpus Type = "opus"
+)
+
 // Supported media.Document file types:
 const (
 	DocumentPDF Type = "pdf" // Portable Document Format (PDF)

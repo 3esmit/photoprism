@@ -9,6 +9,7 @@ import (
 
 // Formats maps file formats to general media types.
 var Formats = map[fs.Type]Type{
+	fs.AudioMP3: Audio, fs.AudioWAV: Audio, fs.AudioFLAC: Audio, fs.AudioOpus: Audio, fs.AudioM4A: Audio, fs.AudioOgg: Audio,
 	fs.ArchiveZip:      Archive,
 	fs.DocumentPDF:     Document,
 	fs.ImageJpeg:       Image,

@@ -25,6 +25,7 @@ Additional information can be found in our Developer Guide:
 package workers
 
 import (
+	"context"
 	"path/filepath"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 	"github.com/photoprism/photoprism/internal/entity"
 	"github.com/photoprism/photoprism/internal/event"
 	"github.com/photoprism/photoprism/internal/mutex"
+	"github.com/photoprism/photoprism/internal/similarity"
 	"github.com/photoprism/photoprism/pkg/clean"
 	"github.com/photoprism/photoprism/pkg/fs"
 )
@@ -101,8 +103,10 @@ func Start(conf *config.Config) {
 	}
 
 	ticker := time.NewTicker(interval)
+	ctx, cancel := context.WithCancel(context.Background())
 
 	go func() {
+		defer cancel()
 		for {
 			select {
 			case <-stop:
@@ -117,6 +121,7 @@ func Start(conf *config.Config) {
 					RunShare(conf)
 					RunSync(conf)
 					RunPurgeExpired(conf)
+					go similarity.RunIncremental(ctx, conf)
 				})
 			}
 		}
@@ -127,6 +132,9 @@ func Start(conf *config.Config) {
 func Shutdown() {
 	log.Info("shutting down workers")
 
+	for id := range similarity.Progress() {
+		similarity.Cancel(id)
+	}
 	stop <- true
 
 	if Scheduler != nil {

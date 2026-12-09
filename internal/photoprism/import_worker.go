@@ -439,7 +439,7 @@ func ImportWorker(jobs <-chan ImportJob) {
 			}
 
 			// Create JPEG sidecar for media files in other formats so that thumbnails can be created.
-			if o.Convert && f.IsMedia() && !f.HasPreviewImage() {
+			if o.Convert && !f.IsAudio() && f.IsMedia() && !f.HasPreviewImage() {
 				if img, imgErr := imp.convert.ToImage(f, false); imgErr != nil {
 					log.Errorf("import: failed to create preview image for %s (%s)", clean.Log(f.RootRelName()), clean.Error(imgErr))
 					continue
@@ -451,14 +451,17 @@ func ImportWorker(jobs <-chan ImportJob) {
 			}
 
 			// Ensure that a JPEG and the configured default thumbnail sizes exist.
-			if img, imgErr := f.PreviewImage(); imgErr != nil {
-				log.Errorf("import: %s for %s (create preview image)", clean.Error(imgErr), clean.Log(f.RootRelName()))
-			} else if _, limitErr := img.ExceedsResolution(o.ResolutionLimit); limitErr != nil {
-				log.Errorf("import: %s", limitErr)
-				continue
-			} else if thumbsErr := img.GenerateThumbnails(imp.thumbPath(), false); thumbsErr != nil {
-				log.Errorf("import: failed to generate thumbnails for %s (%s)", clean.Log(f.RootRelName()), clean.Error(thumbsErr))
-				continue
+			if !f.IsAudio() {
+				if img, imgErr := f.PreviewImage(); imgErr != nil {
+					log.Errorf("import: %s for %s (create preview image)", clean.Error(imgErr), clean.Log(f.RootRelName()))
+				} else if _, limitErr := img.ExceedsResolution(o.ResolutionLimit); limitErr != nil {
+					log.Errorf("import: %s", limitErr)
+					continue
+				} else if thumbsErr := img.GenerateThumbnails(imp.thumbPath(), false); thumbsErr != nil {
+					log.Errorf("import: failed to generate thumbnails for %s (%s)", clean.Log(f.RootRelName()), clean.Error(thumbsErr))
+					continue
+				}
+
 			}
 
 			// Find and index related originals.
@@ -486,7 +489,7 @@ func ImportWorker(jobs <-chan ImportJob) {
 			// indexed primary without a matching sidecar so its photo stays hidden until a rescan.
 			if o.Convert {
 				for _, rf := range related.Files {
-					if rf == nil || !rf.IsMedia() || rf.HasPreviewImage() || rf.CheckType() != nil {
+					if rf == nil || rf.IsAudio() || !rf.IsMedia() || rf.HasPreviewImage() || rf.CheckType() != nil {
 						continue
 					} else if insta360ImportedMember(originalName, relatedOriginalNames[rf.FileName()]) {
 						// The combined preview of an imported capture is made from its left lens.

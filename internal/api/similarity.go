@@ -1,0 +1,237 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/photoprism/photoprism/internal/auth/acl"
+	"github.com/photoprism/photoprism/internal/entity"
+	"github.com/photoprism/photoprism/internal/photoprism/get"
+	"github.com/photoprism/photoprism/internal/similarity"
+)
+
+// Similarity registers scan, review and stack operations for the library.
+func Similarity(router *gin.RouterGroup) {
+	group := router.Group("/similarity")
+	group.Use(func(c *gin.Context) {
+		if !get.Config().Settings().Features.Library {
+			AbortFeatureDisabled(c)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.Next()
+	})
+	group.GET("", SimilarityCatalog)
+	group.POST("/scans/:id", StartSimilarityScan)
+	group.DELETE("/scans/:id", CancelSimilarityScan)
+	group.POST("/groups", SearchSimilarityGroups)
+	group.GET("/stacks", ListSimilarityStacks)
+	group.POST("/stacks", ApplySimilarityStacks)
+	group.DELETE("/stacks/:uid", UndoSimilarityStack)
+}
+
+type similarityScanRequest struct {
+	Minimum     float64
+	Incremental bool
+}
+
+type similarityStackRequest struct {
+	Filter   similarity.Filter
+	Versions []string
+}
+
+type similarityCatalogResponse struct {
+	Algorithms []similarity.Algorithm
+	Jobs       map[string]similarity.Status
+	Settings   []entity.SimilarityScan
+}
+
+// SimilarityCatalog returns the available algorithms, scan status and settings.
+//
+//	@Summary	returns the available algorithms, scan status and settings
+//	@Id			SimilarityCatalog
+//	@Tags		Library
+//	@Produce	json
+//	@Success	200					{object}	similarityCatalogResponse
+//	@Failure	400,401,403,409,500	{object}	i18n.Response
+//	@Router		/api/v1/similarity [get]
+func SimilarityCatalog(c *gin.Context) {
+	s := Auth(c, acl.ResourceFiles, acl.ActionManage)
+	if s.Abort(c) {
+		return
+	}
+	var settings []entity.SimilarityScan
+	if err := get.Config().Db().Find(&settings).Error; err != nil {
+		AbortUnexpectedError(c)
+		return
+	}
+	c.JSON(http.StatusOK, similarityCatalogResponse{similarity.Catalog, similarity.Progress(), settings})
+}
+
+// StartSimilarityScan starts a scan for one algorithm.
+//
+//	@Summary	starts a scan for one algorithm
+//	@Id			StartSimilarityScan
+//	@Tags		Library
+//	@Produce	json
+//	@Accept		json
+//	@Param		id					path		string					true	"Algorithm identifier"
+//	@Param		settings			body		similarityScanRequest	true	"Minimum score and incremental indexing"
+//	@Success	202					{object}	map[string]string
+//	@Failure	400,401,403,409,500	{object}	i18n.Response
+//	@Router		/api/v1/similarity/scans/{id} [post]
+func StartSimilarityScan(c *gin.Context) {
+	s := Auth(c, acl.ResourceFiles, acl.ActionManage)
+	if s.Abort(c) {
+		return
+	}
+	var req similarityScanRequest
+	LimitRequestBodyBytes(c, MaxMutationRequestBytes)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	if err := similarity.Start(get.Config(), c.Param("id"), req.Minimum, req.Incremental); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"algorithm": c.Param("id")})
+}
+
+// CancelSimilarityScan cancels a running scan.
+//
+//	@Summary	cancels a running scan
+//	@Id			CancelSimilarityScan
+//	@Tags		Library
+//	@Produce	json
+//	@Param		id					path		string	true	"Algorithm identifier"
+//	@Success	200					{object}	map[string]bool
+//	@Failure	400,401,403,409,500	{object}	i18n.Response
+//	@Router		/api/v1/similarity/scans/{id} [delete]
+func CancelSimilarityScan(c *gin.Context) {
+	s := Auth(c, acl.ResourceFiles, acl.ActionManage)
+	if s.Abort(c) {
+		return
+	}
+	similarity.Cancel(c.Param("id"))
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// SearchSimilarityGroups returns ranked groups for the specified thresholds.
+//
+//	@Summary	returns ranked groups for the specified thresholds
+//	@Id			SearchSimilarityGroups
+//	@Tags		Library
+//	@Produce	json
+//	@Accept		json
+//	@Param		filter				body		similarity.Filter	true	"Thresholds, confirmation count, type, order and pagination"
+//	@Success	200					{object}	similarity.Result
+//	@Failure	400,401,403,409,500	{object}	i18n.Response
+//	@Router		/api/v1/similarity/groups [post]
+func SearchSimilarityGroups(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionSearch)
+	if s.Abort(c) {
+		return
+	}
+	var f similarity.Filter
+	LimitRequestBodyBytes(c, MaxMutationRequestBytes)
+	if err := c.ShouldBindJSON(&f); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	if err := f.Validate(); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	r, err := similarity.Groups(get.Config().Db().WithContext(c.Request.Context()), s, f)
+	if err != nil {
+		AbortUnexpectedError(c)
+		return
+	}
+	c.JSON(http.StatusOK, r)
+}
+
+// ListSimilarityStacks lists saved similarity stacks.
+//
+//	@Summary	lists saved similarity stacks
+//	@Id			ListSimilarityStacks
+//	@Tags		Library
+//	@Produce	json
+//	@Param		offset				query		int	false	"First stack (default 0)"
+//	@Param		count				query		int	false	"Stacks to return (default 100, maximum 1000)"
+//	@Success	200					{object}	similarity.Result
+//	@Failure	400,401,403,409,500	{object}	i18n.Response
+//	@Router		/api/v1/similarity/stacks [get]
+func ListSimilarityStacks(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionSearch)
+	if s.Abort(c) {
+		return
+	}
+	var page struct {
+		Offset int `form:"offset" binding:"min=0"`
+		Count  int `form:"count,default=100" binding:"min=1,max=1000"`
+	}
+	if err := c.ShouldBindQuery(&page); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	saved, err := similarity.Saved(get.Config().Db().WithContext(c.Request.Context()), s)
+	if err != nil {
+		AbortUnexpectedError(c)
+		return
+	}
+	start := min(page.Offset, len(saved))
+	c.JSON(http.StatusOK, similarity.Result{Groups: saved[start : start+min(page.Count, len(saved)-start)], Total: len(saved)})
+}
+
+// ApplySimilarityStacks saves the groups from a confirmed preview.
+//
+//	@Summary	saves the groups from a confirmed preview
+//	@Id			ApplySimilarityStacks
+//	@Tags		Library
+//	@Produce	json
+//	@Accept		json
+//	@Param		preview				body		similarityStackRequest	true	"Previewed groups and thresholds"
+//	@Success	200					{object}	map[string]bool
+//	@Failure	400,401,403,409,500	{object}	i18n.Response
+//	@Router		/api/v1/similarity/stacks [post]
+func ApplySimilarityStacks(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionUpdate)
+	if s.Abort(c) {
+		return
+	}
+	var req similarityStackRequest
+	LimitRequestBodyBytes(c, MaxMutationRequestBytes)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	if err := similarity.Apply(get.Config().Db().WithContext(c.Request.Context()), s, req.Filter, req.Versions); err != nil {
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// UndoSimilarityStack removes a saved similarity stack.
+//
+//	@Summary	removes a saved similarity stack
+//	@Id			UndoSimilarityStack
+//	@Tags		Library
+//	@Produce	json
+//	@Param		uid					path		string	true	"Center photo UID"
+//	@Success	200					{object}	map[string]bool
+//	@Failure	400,401,403,409,500	{object}	i18n.Response
+//	@Router		/api/v1/similarity/stacks/{uid} [delete]
+func UndoSimilarityStack(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionUpdate)
+	if s.Abort(c) {
+		return
+	}
+	if err := similarity.Undo(get.Config().Db().WithContext(c.Request.Context()), s, c.Param("uid")); err != nil {
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}

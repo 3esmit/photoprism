@@ -1,0 +1,158 @@
+package similarity
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/photoprism/photoprism/internal/config"
+	"github.com/photoprism/photoprism/internal/entity"
+	"github.com/photoprism/photoprism/internal/photoprism"
+	"github.com/photoprism/photoprism/pkg/fs"
+	"github.com/photoprism/photoprism/pkg/rnd"
+)
+
+// TestScanLifecycle covers publication, cache reuse, grouping, saved stacks and cancellation.
+func TestScanLifecycle(t *testing.T) {
+	conf := config.NewIsolatedTestConfig("similarity", t.TempDir(), true)
+	conf.RegisterDb()
+	require.NoError(t, conf.MigrateDb(false, nil))
+	t.Cleanup(func() { require.NoError(t, conf.CloseDb()) })
+	db := conf.Db()
+	require.NoError(t, os.MkdirAll(conf.OriginalsPath(), fs.ModeDir))
+	for range 2 {
+		uid := rnd.GenerateUID('p')
+		name := uid + ".mp3"
+		path := filepath.Join(conf.OriginalsPath(), name)
+		require.NoError(t, os.WriteFile(path, []byte("Original recording for similarity tests"), fs.ModeFile))
+		photo := entity.Photo{PhotoUID: uid, PhotoName: uid, PhotoType: entity.MediaAudio}
+		require.NoError(t, db.Create(&photo).Error)
+		file := entity.File{PhotoID: photo.ID, PhotoUID: uid, FileUID: rnd.GenerateUID('f'), FileName: name, FileHash: fs.Hash(path), FileRoot: entity.RootOriginals, MediaType: entity.MediaAudio, FilePrimary: true}
+		require.NoError(t, db.Create(&file).Error)
+		t.Cleanup(func() { db.Unscoped().Delete(&file); db.Unscoped().Delete(&photo) })
+	}
+	id, ok := Find("lzjd")
+	require.True(t, ok)
+	require.Error(t, Start(conf, "missing", -1, false))
+	status := &task{}
+	require.NoError(t, scan(context.Background(), conf, id, 95, false, status))
+	require.Zero(t, status.Failed)
+	require.GreaterOrEqual(t, status.Processed, 2)
+	var initial entity.SimilarityScan
+	require.NoError(t, db.First(&initial, "algorithm = ?", id.ID).Error)
+	require.NotEmpty(t, initial.Generation)
+	require.NoError(t, scan(context.Background(), conf, id, 95, false, &task{}))
+	var latest entity.SimilarityScan
+	require.NoError(t, db.First(&latest, "algorithm = ?", id.ID).Error)
+	require.Equal(t, initial.Generation, latest.Generation)
+	filter := Filter{Minimum: map[string]float64{"sha1": 100, "lzjd": 95}, Quorum: 2, Kind: "audio"}
+	result, err := Groups(db, nil, filter)
+	require.NoError(t, err)
+	require.Empty(t, result.Pending)
+	require.Len(t, result.Groups, 1)
+	group := result.Groups[0]
+	require.Len(t, group.Members, 1)
+	require.Len(t, group.Members[0].Evidence, 2)
+	require.Error(t, Apply(db, nil, filter, []string{"stale"}))
+	require.NoError(t, Apply(db, nil, filter, []string{group.Version}))
+	require.NoError(t, Apply(db, nil, filter, []string{group.Version}))
+	saved, err := Saved(db, nil)
+	require.NoError(t, err)
+	require.Len(t, saved, 1)
+	require.Equal(t, group.Center.UID, saved[0].Center.UID)
+	require.NoError(t, Undo(db, nil, group.Center.UID))
+	require.Error(t, Undo(db, nil, group.Center.UID))
+	filter.Minimum["lzjd"] = 90
+	result, err = Groups(db, nil, filter)
+	require.NoError(t, err)
+	require.Contains(t, result.Pending, "lzjd")
+	require.Error(t, Apply(db, nil, filter, []string{group.Version}))
+	slots <- struct{}{}
+	require.NoError(t, Start(conf, "lzjd", 90, true))
+	require.Error(t, Start(conf, "lzjd", 90, true))
+	Cancel("lzjd")
+	<-slots
+	require.Eventually(t, func() bool { return Progress()["lzjd"].State == "cancelled" }, 3*time.Second, 10*time.Millisecond)
+	require.NoError(t, Start(conf, "sha1", 100, true))
+	require.Eventually(t, func() bool { return Progress()["sha1"].State == "complete" }, 3*time.Second, 10*time.Millisecond)
+	RunIncremental(context.Background(), conf)
+}
+
+// TestRank checks vote ordering, media filters, quorum and direct center membership.
+func TestRank(t *testing.T) {
+	items := map[string]Item{}
+	for _, uid := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		items[uid] = Item{UID: uid, Kind: "photo"}
+	}
+	items["d"] = Item{UID: "d", Kind: "video"}
+	votes := map[pair]map[string]Evidence{
+		{"a", "b"}: {"ahash": {Algorithm: "ahash", Score: 99}},
+		{"a", "c"}: {"ahash": {Algorithm: "ahash", Score: 97}},
+		{"a", "d"}: {"ahash": {Algorithm: "ahash", Score: 98}},
+		{"e", "f"}: {"pdq": {Algorithm: "pdq", Score: 92}, "phash": {Algorithm: "phash", Score: 90}},
+		{"f", "g"}: {"pdq": {Algorithm: "pdq", Score: 90}},
+	}
+	f := Filter{Minimum: map[string]float64{"ahash": 90, "phash": 90, "pdq": 90}, Kind: "all", Quorum: 1}
+	require.NoError(t, f.Validate())
+	ranked := rank(items, votes, f)
+	require.Equal(t, "f", ranked[0].Center.UID)
+	require.Equal(t, "e", ranked[0].Members[0].UID)
+	f.Kind = "photo"
+	f.Order = "count"
+	ranked = rank(items, votes, f)
+	for _, g := range ranked {
+		for _, m := range g.Members {
+			require.Equal(t, "photo", m.Kind)
+		}
+	}
+	f.Kind = "all"
+	require.Equal(t, "a", rank(items, votes, f)[0].Center.UID)
+	f.Quorum = 2
+	require.Len(t, rank(items, votes, f), 1)
+	f.Minimum["other"] = 100
+	require.Error(t, f.Validate())
+}
+
+// TestMirrorScan verifies the worker protocol, evidence publication and library review with real PDQ hashes.
+func TestMirrorScan(t *testing.T) {
+	if os.Getenv("PHOTOPRISM_TEST_SIMILARITY") != "1" {
+		t.Skip("requires installed similarity runtime")
+	}
+	conf := config.NewIsolatedTestConfig("mirror", t.TempDir(), true)
+	conf.RegisterDb()
+	require.NoError(t, conf.MigrateDb(false, nil))
+	photoprism.SetConfig(conf)
+	t.Cleanup(func() { require.NoError(t, conf.CloseDb()) })
+	db := conf.Db()
+	path := filepath.Join(conf.OriginalsPath(), "original.jpg")
+	reflected := filepath.Join(conf.OriginalsPath(), "mirror.jpg")
+	require.NoError(t, fs.Copy("../photoprism/testdata/flash.jpg", path, false))
+	out, err := exec.Command(conf.FFmpegBin(), "-nostdin", "-v", "error", "-i", path, "-vf", "hflip", "-q:v", "2", reflected).CombinedOutput()
+	require.NoError(t, err, string(out))
+	for i, name := range []string{path, reflected} {
+		uid := fmt.Sprintf("ps6sg6be2lvl0yh%d", i)
+		photo := entity.Photo{PhotoUID: uid, PhotoName: uid, PhotoType: entity.MediaImage}
+		require.NoError(t, db.Create(&photo).Error)
+		file := entity.File{PhotoID: photo.ID, PhotoUID: uid, FileUID: fmt.Sprintf("fs6sg6be2lvl0yh%d", i), FileName: filepath.Base(name), FileHash: fs.Hash(name), FileRoot: entity.RootOriginals, MediaType: entity.MediaImage, FilePrimary: true}
+		require.NoError(t, db.Create(&file).Error)
+		t.Cleanup(func() { db.Unscoped().Delete(&file); db.Unscoped().Delete(&photo) })
+	}
+	alg, ok := Find("pdq")
+	require.True(t, ok)
+	progress := &task{}
+	require.NoError(t, scan(context.Background(), conf, alg, 88, false, progress))
+	require.Zero(t, progress.Failed, progress.Error)
+	result, err := Groups(db, nil, Filter{Minimum: map[string]float64{"pdq": 88, "sha1": 100}, Kind: "photo", Quorum: 1})
+	require.NoError(t, err)
+	require.Len(t, result.Groups, 1)
+	evidence := result.Groups[0].Members[0].Evidence
+	require.Len(t, evidence, 1)
+	require.Equal(t, "pdq", evidence[0].Algorithm)
+	require.Contains(t, evidence[0].Detail, "reflect")
+}
