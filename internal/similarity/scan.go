@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -30,50 +31,122 @@ import (
 //go:embed engine.py
 var engine string
 
+//go:embed frame_pairs.py
+var framePairs string
+
 // Algorithm describes one independently runnable scan.
 type Algorithm struct {
 	ID, Kind string
 	Minimum  float64
 }
 
-// Catalog lists the available extractors and their initial retrieval thresholds.
-var Catalog = []Algorithm{
-	{"sha1", "file", 100},
-	{"pdq", "image", 88},
-	{"ahash", "image", 90},
-	{"dhash", "image", 90},
-	{"dhash-v", "image", 90},
-	{"phash", "image", 90},
-	{"phash-simple", "image", 90},
-	{"whash", "image", 90},
-	{"colorhash", "image", 94},
-	{"crop", "image", 65},
-	{"blockhash", "image", 90},
-	{"blockmean-0", "image", 90},
-	{"blockmean-1", "image", 90},
-	{"cv-average", "image", 90},
-	{"cv-phash", "image", 90},
-	{"marr-hildreth", "image", 85},
-	{"radial-variance", "image", 90},
-	{"color-moment", "image", 90},
-	{"lib-dct", "image", 90},
-	{"lib-mh", "image", 85},
-	{"radon", "image", 90},
-	{"vpdq", "video", 80},
-	{"mpeg7", "video", 95},
-	{"videohash", "video", 90},
-	{"tmk", "video", 70},
-	{"phash-video", "video", 80},
-	{"chromaprint", "audio", 90},
-	{"audfprint", "audio", 50},
-	{"bark", "audio", 90},
-	{"ssdeep", "file", 85},
-	{"tlsh", "file", 75},
-	{"sdhash", "file", 80},
-	{"lzjd", "file", 80},
-	{"minhash", "text", 85},
-	{"simhash", "text", 90},
-	{"phash-text", "text", 70},
+// Catalog lists the supported scans in the order they should run.
+var Catalog = scanCatalog()
+
+func scanCatalog() []Algorithm {
+	extractors := []Algorithm{
+		{"sha1", "file", 100},
+		{"pdq", "image", 88},
+		{"ahash", "image", 90},
+		{"dhash", "image", 90},
+		{"dhash-v", "image", 90},
+		{"phash", "image", 90},
+		{"phash-simple", "image", 90},
+		{"whash", "image", 90},
+		{"colorhash", "image", 94},
+		{"crop", "image", 65},
+		{"blockhash", "image", 90},
+		{"blockmean-0", "image", 90},
+		{"blockmean-1", "image", 90},
+		{"cv-average", "image", 90},
+		{"cv-phash", "image", 90},
+		{"marr-hildreth", "image", 85},
+		{"radial-variance", "image", 90},
+		{"color-moment", "image", 90},
+		{"lib-dct", "image", 90},
+		{"lib-mh", "image", 85},
+		{"radon", "image", 90},
+		{"vpdq", "video", 80},
+		{"mpeg7", "video", 95},
+		{"videohash", "video", 90},
+		{"tmk", "video", 70},
+		{"phash-video", "video", 80},
+		{"chromaprint", "audio", 90},
+		{"audfprint", "audio", 50},
+		{"bark", "audio", 90},
+		{"ssdeep", "file", 85},
+		{"tlsh", "file", 75},
+		{"sdhash", "file", 80},
+		{"lzjd", "file", 80},
+		{"minhash", "text", 85},
+		{"simhash", "text", 90},
+		{"phash-text", "text", 70},
+	}
+	var photos, videos, audio, frames []Algorithm
+	for _, a := range extractors {
+		switch a.Kind {
+		case "video":
+			videos = append(videos, a)
+		case "audio":
+			audio = append(audio, a)
+		default:
+			photos = append(photos, a)
+		}
+	}
+	for _, a := range photos {
+		switch {
+		case a.Kind == "image":
+			frames = append(frames, Algorithm{a.ID + "-photo-in-video", "photo-in-video", a.Minimum})
+		case a.ID != "sha1":
+			videos = append(videos, Algorithm{a.ID + "-video", "video", a.Minimum})
+			audio = append(audio, Algorithm{a.ID + "-audio", "audio", a.Minimum})
+		}
+	}
+	return append(append(append(photos, videos...), audio...), frames...)
+}
+
+// extractor identifies the shared fingerprint cache for variants of a scan.
+func (a Algorithm) extractor() string {
+	for _, suffix := range []string{"-photo-in-video", "-video", "-audio"} {
+		if base, ok := strings.CutSuffix(a.ID, suffix); ok && a.ID != "phash-video" {
+			return base
+		}
+	}
+	return a.ID
+}
+
+// scope restricts the eligible items independently of the extractor.
+func (a Algorithm) scope(q *gorm.DB) *gorm.DB {
+	switch a.Kind {
+	case "image", "file", "text":
+		return q.Where("files.media_type IN ? AND photos.photo_type IN ?", []string{"image", "raw"}, []string{"image", "raw"})
+	case "photo-in-video":
+		return q.Where("(files.media_type IN ? AND photos.photo_type IN ?) OR (files.media_type IN ? AND photos.photo_type IN ?)",
+			[]string{"image", "raw"}, []string{"image", "raw"}, []string{"video", "live", "animated"}, []string{"video", "live", "animated"})
+	case "audio":
+		if a.extractor() != a.ID {
+			return q.Where("files.media_type = 'audio' AND photos.photo_type = 'audio'")
+		}
+		return q.Where("files.media_type IN ?", []string{"video", "live", "audio"})
+	case "video":
+		return q.Where("files.media_type IN ?", []string{"video", "live", "animated"})
+	}
+	return q
+}
+
+// accepts hides same-type frame matches and cross-type matches from old scans.
+func (a Algorithm) accepts(left, right string) bool {
+	switch a.Kind {
+	case "image", "file", "text":
+		return left == "photo" && right == "photo"
+	case "photo-in-video":
+		return left == "photo" && right == "video" || left == "video" && right == "photo"
+	case "video":
+		return left == "video" && right == "video"
+	case "audio":
+		return a.extractor() == a.ID || left == "audio" && right == "audio"
+	}
+	return false
 }
 
 // Status reports progress of an individual scan.
@@ -89,6 +162,7 @@ type task struct {
 var jobs = struct {
 	sync.Mutex
 	active map[string]*task
+	tail   chan struct{}
 }{active: map[string]*task{}}
 
 // Find resolves an algorithm ID from the catalog.
@@ -135,11 +209,18 @@ func Start(conf *config.Config, id string, minimum float64, incremental bool) er
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &task{Status: Status{State: "running"}, cancel: cancel}
 	jobs.active[id] = t
+	previous := jobs.tail
+	done := make(chan struct{})
+	jobs.tail = done
 	jobs.Unlock()
 	entity.AsyncJobAdd()
 	go func() {
 		defer entity.AsyncJobDone()
 		defer cancel()
+		defer close(done)
+		if previous != nil {
+			<-previous
+		}
 		err := scan(ctx, conf, alg, minimum, incremental, t)
 		jobs.Lock()
 		defer jobs.Unlock()
@@ -234,6 +315,9 @@ func kindOf(t string) string {
 
 // scan launches a local extractor and atomically switches to the new evidence set.
 func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64, incremental bool, t *task) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
@@ -246,15 +330,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 		return db.Save(&setting).Error
 	}
 	var sources []source
-	q := sourceQuery(db)
-	switch a.Kind {
-	case "image":
-		q = q.Where("files.media_type <> 'audio'")
-	case "audio":
-		q = q.Where("files.media_type IN ?", []string{"video", "live", "audio"})
-	case "video":
-		q = q.Where("files.media_type IN ?", []string{"video", "live", "animated"})
-	}
+	q := a.scope(sourceQuery(db))
 	if err := q.Select("files.file_uid, files.file_hash, files.file_name, files.media_type, photos.photo_caption, photos.photo_uid").Order("files.id").Scan(&sources).Error; err != nil {
 		return err
 	}
@@ -265,9 +341,12 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	runtimeVersion, _ := os.ReadFile("/opt/photoprism/similarity/runtime.sha256")
 	version := fmt.Sprintf("%x", sha256.Sum256([]byte(engine+string(runtimeVersion)+os.Getenv("PHOTOPRISM_SIMILARITY_PYTHON"))))
 	manifest := sha256.New()
+	fmt.Fprintln(manifest, "media-scope-v1", a.Kind)
 	originals := conf.OriginalsPath()
+	extractor := a.extractor()
+	textScan := a.Kind == "text" || extractor == "minhash" || extractor == "simhash" || extractor == "phash-text"
 	var textRuntime string
-	if a.Kind == "text" {
+	if textScan {
 		model := os.Getenv("PHOTOPRISM_WHISPER_MODEL")
 		if model == "" {
 			model = "/opt/photoprism/similarity/ggml-base.bin"
@@ -292,7 +371,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 					return err
 				}
 				in := input{UID: s.FileUID, Path: filename, Visual: filename, Kind: kindOf(s.MediaType), Caption: s.PhotoCaption}
-				if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "text") {
+				if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "photo-in-video" || textScan) {
 					if mf, e := photoprism.NewMediaFile(filename); e == nil {
 						if preview, e := mf.PreviewImage(); e == nil {
 							in.Visual = preview.FileName()
@@ -300,7 +379,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 					}
 				}
 				key := version + s.FileHash
-				if a.Kind == "text" {
+				if textScan {
 					key += s.PhotoCaption + textRuntime
 				}
 				if in.Visual != filename {
@@ -349,7 +428,11 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 			python = "python3"
 		}
 	}
-	cmd := exec.CommandContext(ctx, python, "-u", "-c", engine, a.ID, fmt.Sprint(minimum))
+	args := []string{"-u", "-c", engine, extractor, fmt.Sprint(minimum)}
+	if a.Kind == "photo-in-video" {
+		args = []string{"-u", "-c", framePairs, extractor, fmt.Sprint(minimum), engine}
+	}
+	cmd := exec.CommandContext(ctx, python, args...)
 	cmd.Env = append(os.Environ(), "PP_SCAN_FFMPEG="+conf.FFmpegBin(), "PP_SCAN_FFPROBE="+conf.FFprobeBin(), "PP_SCAN_CACHE="+filepath.Join(conf.CachePath(), "similarity"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -392,7 +475,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 			uids[i] = v.UID
 		}
 		var prints []entity.SimilarityPrint
-		if err = db.Where("algorithm = ? AND file_uid IN ?", a.ID, uids).Find(&prints).Error; err != nil {
+		if err = db.Where("algorithm = ? AND file_uid IN ?", extractor, uids).Find(&prints).Error; err != nil {
 			return err
 		}
 		cached := make(map[string]entity.SimilarityPrint, len(prints))
@@ -416,7 +499,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 				t.Error = r.Error
 				jobs.Unlock()
 			} else if in.Data == nil {
-				p := entity.SimilarityPrint{Algorithm: a.ID, FileUID: in.UID, Revision: in.Revision, Data: r.Data}
+				p := entity.SimilarityPrint{Algorithm: extractor, FileUID: in.UID, Revision: in.Revision, Data: r.Data}
 				if err = db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&p).Error; err != nil {
 					return err
 				}

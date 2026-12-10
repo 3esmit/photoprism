@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -157,6 +158,7 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 		if scan.Generation == "" {
 			continue
 		}
+		algorithm, _ := Find(id)
 		var matches []entity.SimilarityMatch
 		if err := db.Where("generation = ? AND score >= ?", scan.Generation, min).Find(&matches).Error; err != nil {
 			return result, err
@@ -164,7 +166,7 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 		for _, m := range matches {
 			a, ok := byFile[m.LeftUID]
 			b, bok := byFile[m.RightUID]
-			if ok && bok && a.Hash == m.LeftHash && b.Hash == m.RightHash {
+			if ok && bok && a.Hash == m.LeftHash && b.Hash == m.RightHash && algorithm.accepts(a.Kind, b.Kind) {
 				add(a, b, Evidence{id, m.Score, m.Native, m.Detail})
 			}
 		}
@@ -341,6 +343,11 @@ func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string) error {
 			members := []string{g.Center.UID}
 			for _, m := range g.Members {
 				if !m.Copy {
+					for _, e := range m.Evidence {
+						if strings.HasSuffix(e.Algorithm, "-photo-in-video") {
+							return errors.New("photo-in-video results are for review only")
+						}
+					}
 					members = append(members, m.UID)
 				}
 			}

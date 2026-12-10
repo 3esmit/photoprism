@@ -18,6 +18,25 @@ import (
 	"github.com/photoprism/photoprism/pkg/rnd"
 )
 
+func TestScanScopes(t *testing.T) {
+	require.Len(t, Catalog, 70)
+	photo, ok := Find("ahash")
+	require.True(t, ok)
+	require.True(t, photo.accepts("photo", "photo"))
+	require.False(t, photo.accepts("video", "video"))
+	mixed, ok := Find("ahash-photo-in-video")
+	require.True(t, ok)
+	require.Equal(t, photo.ID, mixed.extractor())
+	require.True(t, mixed.accepts("photo", "video"))
+	require.True(t, mixed.accepts("video", "photo"))
+	require.False(t, mixed.accepts("video", "video"))
+	require.False(t, mixed.accepts("photo", "photo"))
+	video, ok := Find("phash-video")
+	require.True(t, ok)
+	require.Equal(t, video.ID, video.extractor())
+	require.Equal(t, "photo-in-video", Catalog[len(Catalog)-1].Kind)
+}
+
 // TestScanLifecycle covers publication, cache reuse, grouping, saved stacks and cancellation.
 func TestScanLifecycle(t *testing.T) {
 	conf := config.NewIsolatedTestConfig("similarity", t.TempDir(), true)
@@ -37,7 +56,7 @@ func TestScanLifecycle(t *testing.T) {
 		require.NoError(t, db.Create(&file).Error)
 		t.Cleanup(func() { db.Unscoped().Delete(&file); db.Unscoped().Delete(&photo) })
 	}
-	id, ok := Find("lzjd")
+	id, ok := Find("lzjd-audio")
 	require.True(t, ok)
 	require.Error(t, Start(conf, "missing", -1, false))
 	status := &task{}
@@ -51,7 +70,7 @@ func TestScanLifecycle(t *testing.T) {
 	var latest entity.SimilarityScan
 	require.NoError(t, db.First(&latest, "algorithm = ?", id.ID).Error)
 	require.Equal(t, initial.Generation, latest.Generation)
-	filter := Filter{Minimum: map[string]float64{"sha1": 100, "lzjd": 95}, Quorum: 2, Kind: "audio"}
+	filter := Filter{Minimum: map[string]float64{"sha1": 100, "lzjd-audio": 95}, Quorum: 2, Kind: "audio"}
 	result, err := Groups(db, nil, filter)
 	require.NoError(t, err)
 	require.Empty(t, result.Pending)
@@ -68,17 +87,17 @@ func TestScanLifecycle(t *testing.T) {
 	require.Equal(t, group.Center.UID, saved[0].Center.UID)
 	require.NoError(t, Undo(db, nil, group.Center.UID))
 	require.Error(t, Undo(db, nil, group.Center.UID))
-	filter.Minimum["lzjd"] = 90
+	filter.Minimum["lzjd-audio"] = 90
 	result, err = Groups(db, nil, filter)
 	require.NoError(t, err)
-	require.Contains(t, result.Pending, "lzjd")
+	require.Contains(t, result.Pending, "lzjd-audio")
 	require.Error(t, Apply(db, nil, filter, []string{group.Version}))
 	slots <- struct{}{}
-	require.NoError(t, Start(conf, "lzjd", 90, true))
-	require.Error(t, Start(conf, "lzjd", 90, true))
-	Cancel("lzjd")
+	require.NoError(t, Start(conf, "lzjd-audio", 90, true))
+	require.Error(t, Start(conf, "lzjd-audio", 90, true))
+	Cancel("lzjd-audio")
 	<-slots
-	require.Eventually(t, func() bool { return Progress()["lzjd"].State == "cancelled" }, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return Progress()["lzjd-audio"].State == "cancelled" }, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, Start(conf, "sha1", 100, true))
 	require.Eventually(t, func() bool { return Progress()["sha1"].State == "complete" }, 3*time.Second, 10*time.Millisecond)
 	RunIncremental(context.Background(), conf)

@@ -8,9 +8,22 @@ from pathlib import Path
 from unittest.mock import patch
 
 import engine
+import frame_pairs
 
 
 class CandidateTest(unittest.TestCase):
+    def test_photo_in_video_pairs_only_compare_different_media(self):
+        records = [["0", ["0000000000000000"]]]
+        photos = [("photo-a", records), ("photo-b", records)]
+        videos = [("video-a", records), ("video-b", records)]
+        with patch.object(engine, "respond") as sink:
+            frame_pairs.match_frames(vars(engine), "ahash", 100, photos, videos)
+        self.assertEqual(
+            {(call.args[0]["left"], call.args[0]["right"]) for call in sink.call_args_list},
+            {("video-a", "photo-a"), ("video-a", "photo-b"),
+             ("video-b", "photo-a"), ("video-b", "photo-b")},
+        )
+
     def test_catalog_matches_go(self):
         import re
 
