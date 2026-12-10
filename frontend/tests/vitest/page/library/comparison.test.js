@@ -5,6 +5,15 @@ import Compare from "page/library/similarity-compare.vue";
 import Pairs from "page/library/dhash-pairs.vue";
 
 describe("Similarity review", () => {
+  it("formats PhotoPrism locale codes with underscores", () => {
+    const old = document.documentElement.lang;
+    try {
+      document.documentElement.lang = "pt_BR";
+      expect(Range.methods.format(90.6)).toBe("90,6");
+    } finally {
+      document.documentElement.lang = old;
+    }
+  });
   it("accepts Portuguese decimals and prevents crossed handles", () => {
     const vm={modelValue:[80,95],format:String,$emit:vi.fn()};
     Range.methods.edit.call(vm,0,{value:"90,6"});

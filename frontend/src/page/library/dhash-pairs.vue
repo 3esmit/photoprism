@@ -39,7 +39,7 @@
         <span v-if="pair.StackConflict">{{ $gettext("Files belong to different stacks.") }}</span>
       </v-card>
     </template>
-    <v-dialog :model-value="!!chosen" max-width="600" @update:model-value="chosen=null">
+    <v-dialog :persistent="false" :model-value="!!chosen" max-width="600" @update:model-value="chosen=null">
       <v-card v-if="chosen" :title="$gettext('Stack selected files')">
         <v-card-text><p v-if="chosen.ExtendsStack">{{ $gettext("The existing stack keeps its default.") }}</p><v-radio-group v-else v-model="preferred" :label="$gettext('Default Photo')">
           <v-radio v-for="item in [chosen.Left,chosen.Right]" :key="item.FileUID" :value="item.UID" :label="item.Name" />

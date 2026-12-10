@@ -23,7 +23,7 @@ export default {
   },
   methods: {
     format(n) {
-      return new Intl.NumberFormat(document.documentElement.lang || undefined, { maximumFractionDigits: 1 }).format(n);
+      return new Intl.NumberFormat(document.documentElement.lang.replace(/_/g, "-") || undefined, { maximumFractionDigits: 1 }).format(n);
     },
     edit(index, input) {
       const text = input.value.trim().replace(",", ".");

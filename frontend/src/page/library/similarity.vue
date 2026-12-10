@@ -133,7 +133,9 @@
           </v-list-item>
         </v-list>
         <similarity-compare :items="[group.Center,...group.Members]" :filter="saved ? null : filter" />
-        <v-btn v-if="!saved && !group.Stacked && canStack" :disabled="busy || !eligibleMembers(group).length" @click="reviewStack(group)">{{ $gettext("Stack selected files") }}</v-btn>
+        <span v-if="group.Stacked">{{ $gettext("Already stacked") }}</span>
+        <span v-else-if="!saved && !eligibleMembers(group).length" class="text-caption">{{ stackReason(group) }}</span>
+        <v-btn v-if="!saved && !group.Stacked && !$config.deny('photos','update')" :disabled="busy || !canStack || !eligibleMembers(group).length" @click="reviewStack(group)">{{ $gettext("Stack selected files") }}</v-btn>
         <v-btn v-if="group.Stacked" :to="{name: 'all', query: { q: 'uid:' + [group.Center, ...group.Members].filter(m => !m.Copy).map(m => m.LibraryUID || m.UID).join('|') }}">{{ $gettext("Open in Library") }}</v-btn>
         <v-btn v-if="group.Stacked && !group.NativeStack && canStack" @click="undo(group.StackUID || group.Center.UID)">{{ $gettext("Unstack") }}</v-btn>
         <v-btn v-if="group.Center.Kind === 'photo' && group.Center.FileUID" @click="pairSource = group.Center.FileUID; view = 'pairs'">{{ $gettext("Find dHash matches for this file") }}</v-btn>
@@ -141,7 +143,7 @@
     </v-card>
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     </template>
-    <v-dialog :model-value="!!chosenGroup" max-width="600" @update:model-value="chosenGroup=null">
+    <v-dialog :persistent="false" :model-value="!!chosenGroup" max-width="600" @update:model-value="chosenGroup=null">
       <v-card v-if="chosenGroup" :title="$gettext('Stack selected files')">
         <v-card-text>
           <v-radio-group v-model="chosenDefault" :label="$gettext('Default Photo')">
@@ -295,6 +297,15 @@ export default {
   methods: {
     setRange(id, range) {
       [this.searchMinimum[id], this.searchMaximum[id]] = range;
+    },
+    stackReason(group) {
+      if (group.Members.every(m => m.Copy)) {
+        return this.$gettext("Exact copies already share one library item.");
+      }
+      if (group.Members.every(m => m.Copy || m.Evidence?.some(e => e.Algorithm.endsWith("-photo-in-video")))) {
+        return this.$gettext("Photo-in-video matches are for review only.");
+      }
+      return this.$gettext("More confirmations are required to stack these files.");
     },
     eligibleMembers(group) {
       if (group.Stacked) {

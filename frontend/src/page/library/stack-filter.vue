@@ -1,5 +1,5 @@
 <template>
-  <v-select :model-value="modelValue" :items="options" :label="$gettext('Stack filter')" hide-details
+  <v-select :model-value="modelValue" :items="options" item-title="title" item-value="value" :label="$gettext('Stack filter')" hide-details
     @update:model-value="$emit('update:modelValue', $event)" />
 </template>
 <script>

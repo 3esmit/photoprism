@@ -6306,3 +6306,12 @@ msgstr "Já empilhados"
 
 msgid "Stack selected files"
 msgstr "Empilhar"
+
+msgid "More confirmations are required to stack these files."
+msgstr "Estes arquivos precisam de mais confirmações para serem empilhados."
+
+msgid "Exact copies already share one library item."
+msgstr "As cópias idênticas já são representadas por um único item da biblioteca."
+
+msgid "Photo-in-video matches are for review only."
+msgstr "Correspondências entre foto e vídeo são apenas para revisão."

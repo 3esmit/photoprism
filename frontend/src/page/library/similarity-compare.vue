@@ -1,6 +1,6 @@
 <template>
   <v-btn v-if="visual.length >= 2" variant="text" @click="open">{{ $gettext("Show comparison") }}</v-btn>
-  <v-dialog v-if="dialog" :model-value="dialog" max-width="1100" @update:model-value="close">
+  <v-dialog v-if="dialog" :persistent="false" :model-value="dialog" max-width="1100" @update:model-value="close">
     <v-card @keydown.left.prevent="step(-1)" @keydown.right.prevent="step(1)">
       <v-card-title class="d-flex align-center">{{ $gettext("Show comparison") }}<v-spacer />
         <v-btn icon="mdi-close" :aria-label="$gettext('Close')" @click="close" />
@@ -239,6 +239,12 @@ export default {
       const next = async () => {
         if (!this.cycling) {
           return;
+        }
+        if (this.index === this.slides.length-1 && this.jobs.length && !this.loadingHits) {
+          await this.loadHits();
+          if (!this.cycling) {
+            return;
+          }
         }
         await this.select((this.index + 1) % this.slides.length, true);
         if (this.cycling) {
