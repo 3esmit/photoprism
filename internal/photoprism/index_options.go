@@ -19,6 +19,7 @@ type IndexOptions struct {
 	Convert          bool
 	Stack            bool
 	FacesOnly        bool
+	AudioOnly        bool              // Index standalone audio originals only.
 	DetectFaces      bool              // Detect primary-file faces during indexing.
 	DetectNSFWLabels bool              // Allow label-derived NSFW flags for this run.
 	DetectNsfw       bool              // Flag sensitive content while importing/updating photos.
