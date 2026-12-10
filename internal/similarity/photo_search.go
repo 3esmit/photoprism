@@ -3,6 +3,7 @@ package similarity
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"github.com/photoprism/photoprism/internal/config"
 	"github.com/photoprism/photoprism/internal/entity"
 	"github.com/photoprism/photoprism/internal/entity/search"
+	"github.com/photoprism/photoprism/pkg/dsn"
+	"github.com/photoprism/photoprism/pkg/fs"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -75,15 +78,36 @@ type PhotoPairPage struct {
 type photoSelection struct {
 	catalog     *photoMatchCatalog
 	revisions   map[string]string
+	preview     map[string]bool
+	inputs      *photoInputCache
 	centers     map[string]string
 	coverage    map[string]*PhotoCoverage
 	sourceReady bool
 }
 
-// This query returns only active original image files and current parents visible to the session.
+// Keep metadata, permissions, stack membership and signatures on one snapshot.
+// Stack operations supply their own transaction for final locking reads.
 func loadPhotoSelection(ctx context.Context, db *gorm.DB, conf *config.Config, s *entity.Session, q PhotoPairQuery, f Filter, only []string, fresh bool) (*photoSelection, error) {
+	db = db.WithContext(ctx)
+	if _, inTransaction := db.Statement.ConnPool.(gorm.TxCommitter); inTransaction {
+		return readPhotoSelection(db, conf, s, q, f, only, fresh)
+	}
+	var opts *sql.TxOptions
+	if dsn.DialectFromDriver(db.Dialector.Name()) != dsn.DialectSQLite {
+		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+	}
+	var sel *photoSelection
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		sel, err = readPhotoSelection(tx, conf, s, q, f, only, fresh)
+		return err
+	}, opts)
+	return sel, err
+}
+
+func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q PhotoPairQuery, f Filter, only []string, fresh bool) (*photoSelection, error) {
 	alg, _ := Find("dhash")
-	scope := alg.scope(sourceQuery(db.WithContext(ctx)))
+	scope := alg.scope(sourceQuery(db))
 	if s != nil {
 		scope = search.ScopeVisiblePhotos(scope, s)
 	}
@@ -94,7 +118,7 @@ func loadPhotoSelection(ctx context.Context, db *gorm.DB, conf *config.Config, s
 		}
 	}
 	ids := make([]string, 0, len(f.Minimum))
-	sel := &photoSelection{revisions: make(map[string]string), coverage: make(map[string]*PhotoCoverage), sourceReady: q.FileUID == ""}
+	sel := &photoSelection{revisions: make(map[string]string), preview: make(map[string]bool), coverage: make(map[string]*PhotoCoverage), sourceReady: q.FileUID == ""}
 	for id := range f.Minimum {
 		ids = append(ids, id)
 		sel.coverage[id] = &PhotoCoverage{}
@@ -104,89 +128,135 @@ func loadPhotoSelection(ctx context.Context, db *gorm.DB, conf *config.Config, s
 	if sel.centers, err = stackCenters(db); err != nil {
 		return nil, err
 	}
-	rows, err := scope.Joins("LEFT JOIN similarity_prints sp ON sp.file_uid=files.file_uid AND sp.algorithm IN ?", ids).
-		Select("files.id, files.file_uid, photos.photo_uid, files.file_name, COALESCE(files.file_hash,''), COALESCE(files.file_mime,''), COALESCE(files.file_size,0), COALESCE(files.file_width,0), COALESCE(files.file_height,0), COALESCE(sp.algorithm, ''), COALESCE(sp.revision,''), sp.data").
-		Order("photos.photo_uid,files.file_uid").Rows()
-	if err != nil {
-		return nil, err
+	// Project file metadata once. A multi-algorithm join followed by ORDER BY
+	// can otherwise force MariaDB to sort BLOBs and repeatedly scan prints.
+	type candidate struct {
+		file               photoMatchFile
+		mime, revision     string
+		checked, verifying bool
 	}
-	defer rows.Close()
-	version := fingerprintVersion()
-	root := conf.OriginalsPath()
-	var files []photoMatchFile
-	var file photoMatchFile
-	var encountered bool
-	var revision string
-	var verifying bool
-	var eligible int
-	var fileRows int
-	finish := func() {
-		if file.Item.FileUID == "" {
-			return
+	var candidates []candidate
+	var fileUIDs []string
+	byUID := make(map[string]int)
+	readMetadata := func() error {
+		rows, err := scope.Select("files.id, files.file_uid, photos.photo_uid, files.file_name, COALESCE(files.file_hash,''), COALESCE(files.file_mime,''), COALESCE(files.file_size,0), COALESCE(files.file_width,0), COALESCE(files.file_height,0)").Rows()
+		if err != nil {
+			return err
 		}
-		if file.Item.FileUID == q.FileUID {
-			encountered = true
-			sel.sourceReady = len(file.Prints) >= f.Quorum
-		}
-		if len(file.Prints) >= f.Quorum {
-			files = append(files, file)
-			sel.revisions[file.Item.FileUID] = revision
-		}
-	}
-	for rows.Next() {
-		var id uint
-		var item Item
-		var algorithm, stored, mime string
-		var raw []byte
-		if err = rows.Scan(&id, &item.FileUID, &item.UID, &item.Name, &item.Hash, &mime, &item.Size, &item.Width, &item.Height, &algorithm, &stored, &raw); err != nil {
-			return nil, err
-		}
-		if item.FileUID != file.Item.FileUID {
-			finish()
-			fileRows = 0
-			eligible++
+		defer rows.Close()
+		for rows.Next() {
+			var row candidate
+			item := &row.file.Item
+			if err = rows.Scan(&row.file.ID, &item.FileUID, &item.UID, &item.Name, &item.Hash, &row.mime, &item.Size, &item.Width, &item.Height); err != nil {
+				return err
+			}
+			if _, exists := byUID[item.FileUID]; exists {
+				continue
+			}
 			item.Kind = "photo"
-			file = photoMatchFile{ID: id, Item: item}
-			revision = ""
-			verifying = false
+			byUID[item.FileUID] = len(candidates)
+			fileUIDs = append(fileUIDs, item.FileUID)
+			candidates = append(candidates, row)
 		}
-		if algorithm == "" {
-			continue
-		}
-		cov := sel.coverage[algorithm]
-		if fileRows == 0 && item.Hash != "" {
-			revision, verifying = photoInputRevision(root, version, item, mime, fresh)
-		}
-		fileRows++
-		if verifying {
-			cov.Verifying++
-			continue
-		}
-		if revision == "" || stored != revision {
-			cov.Stale++
-			continue
-		}
-		sig, ok := decodePhotoSignature(algorithm, raw)
-		if !ok {
-			cov.Stale++
-			continue
-		}
-		if file.Prints == nil {
-			file.Prints = make(map[string]photoSignature, len(ids))
-		}
-		file.Prints[algorithm] = sig
-		cov.Indexed++
+		return rows.Err()
 	}
-	if err = rows.Err(); err != nil {
+	if err = readMetadata(); err != nil {
 		return nil, err
 	}
-	finish()
-	if q.FileUID != "" && !encountered {
+	if _, ok := byUID[q.FileUID]; q.FileUID != "" && !ok {
 		return nil, ErrPairSource
 	}
+	slices.Sort(fileUIDs)
+	sel.inputs = preparePhotoInputs(conf, fingerprintVersion())
+	readBatch := func(algorithm string, fileBatch []string) error {
+		// Both columns of the composite primary key are constrained. The
+		// bounded list contains only files admitted by the session's scope.
+		query := db.Table("similarity_prints").Select("file_uid, revision, data").Where("algorithm = ? AND file_uid IN ?", algorithm, fileBatch)
+		if fresh && len(only) > 0 {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		rows, err := query.Rows()
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		cov := sel.coverage[algorithm]
+		for rows.Next() {
+			var uid, stored string
+			var raw []byte
+			if err = rows.Scan(&uid, &stored, &raw); err != nil {
+				return err
+			}
+			pos, ok := byUID[uid]
+			if !ok {
+				continue
+			}
+			row := &candidates[pos]
+			if !row.checked {
+				row.checked = true
+				if row.file.Item.Hash != "" {
+					row.revision, row.verifying = sel.inputs.revision(row.file.Item, row.mime, fresh)
+				}
+			}
+			if row.verifying {
+				cov.Verifying++
+				continue
+			}
+			if row.revision == "" || stored != row.revision {
+				cov.Stale++
+				continue
+			}
+			sig, ok := decodePhotoSignature(algorithm, raw)
+			if !ok {
+				cov.Stale++
+				continue
+			}
+			if row.file.Prints == nil {
+				row.file.Prints = make(map[string]photoSignature)
+			}
+			row.file.Prints[algorithm] = sig
+			cov.Indexed++
+		}
+		return rows.Err()
+	}
+	// 512 stays under SQLite's historical parameter limit and MariaDB's
+	// default threshold for materializing a large IN list as a temporary table.
+	const batchSize = 512
+	printed := ids
+	if !fresh && len(fileUIDs) > batchSize {
+		// A loose index scan reads only algorithm names. Avoid probing every
+		// eligible file for an algorithm that has never produced a signature.
+		printed = nil
+		if err = db.Table("similarity_prints").Distinct("algorithm").Where("algorithm IN ?", ids).Pluck("algorithm", &printed).Error; err != nil {
+			return nil, err
+		}
+	}
+	for _, algorithm := range printed {
+		for batch := range slices.Chunk(fileUIDs, batchSize) {
+			if err = readBatch(algorithm, batch); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, cov := range sel.coverage {
-		cov.Eligible = eligible
-		cov.Missing = eligible - cov.Indexed - cov.Stale - cov.Verifying
+		cov.Eligible = len(candidates)
+		cov.Missing = cov.Eligible - cov.Indexed - cov.Stale - cov.Verifying
+	}
+	files := make([]photoMatchFile, 0, len(candidates))
+	for i := range candidates {
+		row := &candidates[i]
+		if len(row.file.Prints) < f.Quorum {
+			continue
+		}
+		uid := row.file.Item.FileUID
+		files = append(files, row.file)
+		sel.revisions[uid] = row.revision
+		if row.mime != "image/jpeg" || fs.FileType(row.file.Item.Name) != fs.ImageJpeg {
+			sel.preview[uid] = true
+		}
+		if uid == q.FileUID {
+			sel.sourceReady = true
+		}
 	}
 	sel.catalog, err = newPhotoMatchCatalog(files, sel.centers, f)
 	return sel, err
@@ -249,7 +319,8 @@ func SearchPhotoPairs(ctx context.Context, conf *config.Config, s *entity.Sessio
 	if !out.SourceReady {
 		return out, nil
 	}
-	hits, pos, more, err := sel.catalog.page(ctx, q.FileUID, after, q.Count)
+	hits, pos, more, err := sel.verifiedPage(ctx, q.FileUID, after, q.Count)
+	out.SourceReady = sel.sourceReady
 	if err != nil {
 		return out, err
 	}

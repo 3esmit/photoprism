@@ -367,6 +367,10 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	manifest := sha256.New()
 	fmt.Fprintln(manifest, "media-scope-v1", a.Kind)
 	originals := conf.OriginalsPath()
+	var photoInputs *photoInputCache
+	if a.Kind == "image" || a.Kind == "photo-in-video" {
+		photoInputs = preparePhotoInputs(conf, version)
+	}
 	extractor := a.extractor()
 	textScan := a.Kind == "text" || extractor == "minhash" || extractor == "simhash" || extractor == "phash-text"
 	var textRuntime string
@@ -395,8 +399,11 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 					return err
 				}
 				in := input{UID: s.FileUID, Path: filename, Visual: filename, Kind: kindOf(s.MediaType), Caption: s.PhotoCaption}
+				checked := time.Now()
+				validOriginal := false
 				if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "photo-in-video" || textScan) {
 					if mf, e := photoprism.NewMediaFile(filename); e == nil {
+						validOriginal = true
 						if preview, e := mf.PreviewImage(); e == nil {
 							in.Visual = preview.FileName()
 						}
@@ -407,8 +414,12 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 					key += s.PhotoCaption + textRuntime
 				}
 				in.Revision = inputRevision(key, filename, in.Visual)
-				if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "photo-in-video") && fs.FileType(s.FileName) != fs.ImageJpeg {
-					rememberPhotoInput(photoInputKey{originals, s.FileName, s.FileHash}, photoInputPath{filename, in.Visual, time.Now()})
+				if photoInputs != nil && validOriginal && fs.FileType(s.FileName) != fs.ImageJpeg {
+					// A selected preview that vanished before stat fell back to the
+					// content-only revision; verify that input on a subsequent lookup.
+					if in.Visual == filename || in.Revision != inputRevision(key, "", "") {
+						photoInputs.remember(photoInputKey{s.FileName, s.FileHash}, photoInputCheck{in.Revision, checked})
+					}
 				}
 				inputs[i] = in
 				return nil
