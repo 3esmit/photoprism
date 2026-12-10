@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -264,55 +265,82 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	runtimeVersion, _ := os.ReadFile("/opt/photoprism/similarity/runtime.sha256")
 	version := fmt.Sprintf("%x", sha256.Sum256([]byte(engine+string(runtimeVersion)+os.Getenv("PHOTOPRISM_SIMILARITY_PYTHON"))))
 	manifest := sha256.New()
-	inputs := make([]input, 0, len(sources))
-	for _, s := range sources {
-		if err := ctx.Err(); err != nil {
-			return err
+	originals := conf.OriginalsPath()
+	var textRuntime string
+	if a.Kind == "text" {
+		model := os.Getenv("PHOTOPRISM_WHISPER_MODEL")
+		if model == "" {
+			model = "/opt/photoprism/similarity/ggml-base.bin"
 		}
-		filename, err := fs.SafeJoin(conf.OriginalsPath(), s.FileName)
-		if err != nil {
-			return err
+		textRuntime = os.Getenv("PHOTOPRISM_OCR_LANGUAGES") + model
+		if st, e := os.Stat(model); e == nil {
+			textRuntime += fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size())
 		}
-		in := input{UID: s.FileUID, Path: filename, Visual: filename, Kind: kindOf(s.MediaType), Caption: s.PhotoCaption}
-		if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "text") {
-			if mf, e := photoprism.NewMediaFile(filename); e == nil {
-				if preview, e := mf.PreviewImage(); e == nil {
-					in.Visual = preview.FileName()
+	}
+	prepare := func(sources []source) ([]input, error) {
+		inputs := make([]input, len(sources))
+		group, prepareCtx := errgroup.WithContext(ctx)
+		// Overlap filesystem lookups without flooding the originals mount.
+		group.SetLimit(4)
+		for i, s := range sources {
+			group.Go(func() error {
+				if err := prepareCtx.Err(); err != nil {
+					return err
 				}
-			}
+				filename, err := fs.SafeJoin(originals, s.FileName)
+				if err != nil {
+					return err
+				}
+				in := input{UID: s.FileUID, Path: filename, Visual: filename, Kind: kindOf(s.MediaType), Caption: s.PhotoCaption}
+				if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "text") {
+					if mf, e := photoprism.NewMediaFile(filename); e == nil {
+						if preview, e := mf.PreviewImage(); e == nil {
+							in.Visual = preview.FileName()
+						}
+					}
+				}
+				key := version + s.FileHash
+				if a.Kind == "text" {
+					key += s.PhotoCaption + textRuntime
+				}
+				if in.Visual != filename {
+					if st, e := os.Stat(in.Visual); e == nil {
+						key += fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size())
+					}
+				}
+				in.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+				inputs[i] = in
+				return nil
+			})
 		}
-		key := version + s.FileHash
-		if a.Kind == "text" {
-			model := os.Getenv("PHOTOPRISM_WHISPER_MODEL")
-			if model == "" {
-				model = "/opt/photoprism/similarity/ggml-base.bin"
-			}
-			key += s.PhotoCaption + os.Getenv("PHOTOPRISM_OCR_LANGUAGES") + model
-			if st, e := os.Stat(model); e == nil {
-				key += fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size())
-			}
+		if err := group.Wait(); err != nil {
+			return nil, err
 		}
-		if in.Visual != filename {
-			if st, e := os.Stat(in.Visual); e == nil {
-				key += fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size())
-			}
+		// Keep the manifest stable regardless of workers' completion order.
+		for i, in := range inputs {
+			fmt.Fprintln(manifest, in.UID, in.Revision)
+			hashByUID[in.UID] = sources[i].FileHash
 		}
-		revision := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-		in.Revision = revision
-		fmt.Fprintln(manifest, s.FileUID, revision)
-		hashByUID[s.FileUID] = s.FileHash
-		inputs = append(inputs, in)
+		return inputs, nil
 	}
 	var old entity.SimilarityScan
 	if err := db.Where("algorithm = ?", a.ID).Limit(1).Find(&old).Error; err != nil {
 		return err
 	}
-	setting.Manifest = hex.EncodeToString(manifest.Sum(nil))
-	if old.Generation != "" && old.Manifest == setting.Manifest && old.Minimum == minimum {
-		jobs.Lock()
-		t.Processed = t.Total
-		jobs.Unlock()
-		return db.Model(&old).Where("generation = ?", old.Generation).UpdateColumn("incremental", incremental).Error
+	var prepared []input
+	if old.Generation != "" && old.Manifest != "" && old.Minimum == minimum {
+		// Keep the fast path for unchanged scans with published results.
+		var err error
+		prepared, err = prepare(sources)
+		if err != nil {
+			return err
+		}
+		if old.Manifest == hex.EncodeToString(manifest.Sum(nil)) {
+			jobs.Lock()
+			t.Processed = t.Total
+			jobs.Unlock()
+			return db.Model(&old).Where("generation = ?", old.Generation).UpdateColumn("incremental", incremental).Error
+		}
 	}
 	python := os.Getenv("PHOTOPRISM_SIMILARITY_PYTHON")
 	if python == "" {
@@ -351,8 +379,14 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	if !r.Ready {
 		return fmt.Errorf("extractor: %s", r.Error)
 	}
-	for start := 0; start < len(inputs); start += 128 {
-		batch := inputs[start:min(len(inputs), start+128)]
+	for start := 0; start < len(sources); start += 128 {
+		end := min(len(sources), start+128)
+		var batch []input
+		if prepared != nil {
+			batch = prepared[start:end]
+		} else if batch, err = prepare(sources[start:end]); err != nil {
+			return err
+		}
 		uids := make([]string, len(batch))
 		for i, v := range batch {
 			uids[i] = v.UID
@@ -429,6 +463,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 		return err
 	}
 	setting.Generation = generation
+	setting.Manifest = hex.EncodeToString(manifest.Sum(nil))
 	if t.Failed > 0 {
 		setting.Manifest = ""
 	}
