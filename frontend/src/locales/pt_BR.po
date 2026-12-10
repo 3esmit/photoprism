@@ -6213,3 +6213,30 @@ msgstr "Cópia exata"
 #~ msgstr ""
 #~ "Seu formato pode não ser compatível, eles ainda não foram convertidos para JPEG ou há\n"
 #~ "            duplicatas."
+
+msgid "dHash pairs"
+msgstr "Pares dHash"
+
+msgid "Find dHash matches for this file"
+msgstr "Buscar pares dHash deste arquivo"
+
+msgid "Partial scan coverage"
+msgstr "Cobertura parcial das varreduras"
+
+msgid "File UID (optional)"
+msgstr "UID do arquivo (opcional)"
+
+msgid "Indexed files"
+msgstr "Arquivos com assinatura válida"
+
+msgid "Missing signatures"
+msgstr "Assinaturas ausentes"
+
+msgid "Outdated or invalid signatures"
+msgstr "Assinaturas desatualizadas ou inválidas"
+
+msgid "The selected file has no current dHash signature."
+msgstr "O arquivo selecionado ainda não tem uma assinatura dHash válida."
+
+msgid "Find matches for this file"
+msgstr "Buscar pares deste arquivo"

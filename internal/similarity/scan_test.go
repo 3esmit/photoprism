@@ -70,6 +70,10 @@ func TestScanLifecycle(t *testing.T) {
 	var latest entity.SimilarityScan
 	require.NoError(t, db.First(&latest, "algorithm = ?", id.ID).Error)
 	require.Equal(t, initial.Generation, latest.Generation)
+	require.NoError(t, scan(context.Background(), conf, id, 99, false, &task{}))
+	require.NoError(t, db.First(&latest, "algorithm = ?", id.ID).Error)
+	require.Equal(t, initial.Generation, latest.Generation)
+	require.Equal(t, initial.Minimum, latest.Minimum)
 	filter := Filter{Minimum: map[string]float64{"sha1": 100, "lzjd-audio": 95}, Quorum: 2, Kind: "audio"}
 	result, err := Groups(db, nil, filter)
 	require.NoError(t, err)

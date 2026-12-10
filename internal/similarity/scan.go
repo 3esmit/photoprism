@@ -340,8 +340,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	t.Total = len(sources)
 	jobs.Unlock()
 	hashByUID := make(map[string]string, len(sources))
-	runtimeVersion, _ := os.ReadFile("/opt/photoprism/similarity/runtime.sha256")
-	version := fmt.Sprintf("%x", sha256.Sum256([]byte(engine+string(runtimeVersion)+os.Getenv("PHOTOPRISM_SIMILARITY_PYTHON"))))
+	version := fingerprintVersion()
 	manifest := sha256.New()
 	fmt.Fprintln(manifest, "media-scope-v1", a.Kind)
 	originals := conf.OriginalsPath()
@@ -384,12 +383,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 				if textScan {
 					key += s.PhotoCaption + textRuntime
 				}
-				if in.Visual != filename {
-					if st, e := os.Stat(in.Visual); e == nil {
-						key += fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size())
-					}
-				}
-				in.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+				in.Revision = inputRevision(key, filename, in.Visual)
 				inputs[i] = in
 				return nil
 			})
@@ -409,7 +403,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 		return err
 	}
 	var prepared []input
-	if old.Generation != "" && old.Manifest != "" && old.Minimum == minimum {
+	if old.Generation != "" && old.Manifest != "" && old.Minimum <= minimum {
 		// Keep the fast path for unchanged scans with published results.
 		var err error
 		prepared, err = prepare(sources)

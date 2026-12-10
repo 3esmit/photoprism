@@ -83,6 +83,7 @@ type Result struct {
 	Groups  []Group
 	Total   int
 	Pending []string
+	Partial []string
 }
 type pair struct{ left, right string }
 
@@ -164,6 +165,9 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 		if scan.Generation == "" || min < scan.Minimum {
 			result.Pending = append(result.Pending, id)
 		}
+		if scan.Generation != "" && scan.Manifest == "" {
+			result.Partial = append(result.Partial, id)
+		}
 		if scan.Generation == "" {
 			continue
 		}
@@ -181,6 +185,7 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 		}
 	}
 	sort.Strings(result.Pending)
+	sort.Strings(result.Partial)
 	grouped := rank(items, votes, filter)
 	var stacked []entity.SimilarityStackMember
 	if err := db.Find(&stacked).Error; err != nil {
@@ -367,7 +372,7 @@ func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string, preferre
 		if err != nil {
 			return err
 		}
-		if len(res.Pending) > 0 {
+		if len(res.Pending) > 0 || len(res.Partial) > 0 {
 			return errors.New("scan is incomplete")
 		}
 		for _, g := range res.Groups {

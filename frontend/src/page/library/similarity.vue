@@ -1,5 +1,11 @@
 <template>
   <v-container fluid class="pa-4">
+    <v-btn-toggle v-model="view" mandatory class="mb-3" density="compact">
+      <v-btn value="groups">{{ $gettext("Groups") }}</v-btn>
+      <v-btn value="pairs" @click="pairSource = ''">{{ $gettext("dHash pairs") }}</v-btn>
+    </v-btn-toggle>
+    <p-library-d-hash-pairs v-if="view === 'pairs'" :source="pairSource" />
+    <template v-else>
     <v-expansion-panels class="mb-4">
       <v-expansion-panel :title="$gettext('Scans and Thresholds')">
         <v-expansion-panel-text>
@@ -93,13 +99,14 @@
       </v-col>
     </v-row>
     <v-alert v-if="error" class="mt-4" type="error" density="compact">{{ error }}</v-alert>
+    <v-alert v-if="partial.length" type="info" density="compact">{{ $gettext("Partial scan coverage") }} · {{ partial.join(", ") }}</v-alert>
     <v-alert v-if="pending.length" class="mt-4" type="info" density="compact">
       {{ $gettext("Run these scans to cover the requested thresholds.") }} {{ pending.join(", ") }}
       <v-btn size="small" @click="runPending">{{ $gettext("Run Scans") }}</v-btn>
     </v-alert>
     <v-progress-linear v-if="busy" indeterminate />
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
-    <v-btn v-if="preview && stackable.length && !pending.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
+    <v-btn v-if="preview && stackable.length && !pending.length && !partial.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
     <v-card v-for="group in groups" :key="group.Center.UID" variant="outlined" class="my-3">
       <v-card-title class="text-wrap">{{ group.Center.Name }}</v-card-title>
@@ -137,23 +144,28 @@
         </v-list>
         <v-btn v-if="group.Stacked" :to="{name: 'all', query: { q: 'uid:' + [group.Center, ...group.Members].filter(m => !m.Copy).map(m => m.UID).join('|') }}">{{ $gettext("Open in Library") }}</v-btn>
         <v-btn v-if="group.Stacked && canStack" @click="undo(group.StackUID || group.Center.UID)">{{ $gettext("Unstack") }}</v-btn>
+        <v-btn v-if="group.Center.Kind === 'photo' && group.Center.FileUID" @click="pairSource = group.Center.FileUID; view = 'pairs'">{{ $gettext("Find dHash matches for this file") }}</v-btn>
       </v-card-text>
     </v-card>
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
+    </template>
   </v-container>
 </template>
 
 <script>
 import api from "common/api";
+import PLibraryDHashPairs from "./dhash-pairs.vue";
 
 export default {
   name: "PPageLibrarySimilarity",
+  components: { PLibraryDHashPairs },
   data() {
     return {
       algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, preferred: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
-      preview: false, saved: false, busy: false, searched: false,
+      partial: [],
+      view: "groups", pairSource: "", preview: false, saved: false, busy: false, searched: false,
       error: "", timer: null, filter: null, revision: 0, disposed: false,
       types: [
         { value: "all", title: this.$gettext("All") },
@@ -253,6 +265,7 @@ export default {
       this.searched = false;
       this.total = 0;
       this.pending = [];
+      this.partial = [];
       this.preferred = {};
     },
     // selected bounds the confirmation count after an algorithm is removed.
@@ -377,6 +390,7 @@ export default {
           this.preview = false;
           this.groups = data.Groups;
           this.pending = [];
+          this.partial = [];
           this.total = data.Total;
           this.searched = true;
         }
@@ -414,6 +428,7 @@ export default {
           this.filter = filter;
           this.preview = preview;
           this.pending = data.Pending;
+          this.partial = data.Partial || [];
           this.groups = data.Groups;
           this.total = data.Total;
           this.searched = true;

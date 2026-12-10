@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -26,6 +27,7 @@ func Similarity(router *gin.RouterGroup) {
 	group.POST("/scans/:id", StartSimilarityScan)
 	group.DELETE("/scans/:id", CancelSimilarityScan)
 	group.POST("/groups", SearchSimilarityGroups)
+	group.POST("/pairs/dhash", SearchDHashPairs)
 	group.GET("/stacks", ListSimilarityStacks)
 	group.POST("/stacks", ApplySimilarityStacks)
 	group.DELETE("/stacks/:uid", UndoSimilarityStack)
@@ -34,6 +36,35 @@ func Similarity(router *gin.RouterGroup) {
 type similarityScanRequest struct {
 	Minimum     float64
 	Incremental bool
+}
+
+// SearchDHashPairs returns a page of direct photo pairs or neighbors of one file.
+func SearchDHashPairs(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionSearch)
+	if s.Abort(c) {
+		return
+	}
+	q := similarity.PairQuery{Minimum: 90, Count: 25}
+	LimitRequestBodyBytes(c, MaxMutationRequestBytes)
+	if err := c.ShouldBindJSON(&q); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	if err := q.Validate(); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	result, err := similarity.SearchPairs(c.Request.Context(), get.Config(), s, q)
+	switch {
+	case errors.Is(err, similarity.ErrPairCursor):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, similarity.ErrPairSource):
+		AbortEntityNotFound(c)
+	case err != nil:
+		AbortUnexpectedError(c)
+	default:
+		c.JSON(http.StatusOK, result)
+	}
 }
 
 type similarityStackRequest struct {
