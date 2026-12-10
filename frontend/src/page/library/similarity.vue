@@ -98,6 +98,10 @@
     <v-btn v-if="windowsShortcuts && !saved && selected.includes('sha1')" class="mt-4" :disabled="busy" @click="$refs.shortcuts.open()">{{ $gettext("Review all exact copies") }}</v-btn>
     <windows-shortcuts ref="shortcuts" @applied="refresh(false)" />
     <v-progress-linear v-if="busy" indeterminate />
+    <v-alert v-if="reviewAlbum" type="success" density="compact" closable>
+      {{ $gettext("Sequence created") }}
+      <v-btn variant="text" :to="{name: 'album', params: {album: reviewAlbum, slug: 'view'}}">{{ $gettext("Open sequence") }}</v-btn>
+    </v-alert>
     <v-alert v-if="bulkResult" type="success" density="compact" closable class="mt-4">
       {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
     </v-alert>
@@ -105,7 +109,7 @@
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     <v-btn v-if="preview && stackable.length && !pending.length && !partial.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
-    <v-card v-for="group in groups" :key="group.Center.UID" variant="outlined" class="my-3">
+    <v-card v-for="(group, index) in groups" :key="group.Center.UID" variant="outlined" class="my-3">
       <v-card-title class="text-wrap">{{ group.Center.Name }}</v-card-title>
       <v-card-subtitle>{{ $gettext("Matches") }} · {{ group.Members.length }}</v-card-subtitle>
       <v-card-text>
@@ -140,7 +144,10 @@
           </v-list-item>
         </v-list>
         <v-btn v-if="windowsShortcuts && !saved && group.Members.some(m => m.Copy && m.Hash === group.Center.Hash)" :disabled="busy" class="me-2" @click="$refs.shortcuts.open(group.Center.Hash)">{{ $gettext("Review Windows shortcuts") }}</v-btn>
-        <similarity-compare :items="[group.Center,...group.Members]" :filter="saved ? null : filter" />
+        <similarity-compare :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
+          :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: quorum } : null"
+          :previous-finding="index > 0 || page > 1" :next-finding="index + 1 < groups.length || page * count < total"
+          @navigate="moveComparison(index, $event)" @reviewed="finishComparison(group, index, $event)" />
         <span v-if="group.Stacked">{{ $gettext("Already stacked") }}</span>
         <span v-else-if="!saved && !eligibleMembers(group).length" class="text-caption">{{ stackReason(group) }}</span>
         <v-btn v-if="!saved && !group.Stacked && !$config.deny('photos','update')" :disabled="busy || !canStack || !eligibleMembers(group).length" @click="reviewStack(group)">{{ $gettext("Stack selected files") }}</v-btn>
@@ -191,7 +198,7 @@ export default {
       algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
-      partial: [], windowsShortcuts: false, chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
+      partial: [], reviewAlbum: "", windowsShortcuts: false, chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
       view: "groups", pairSource: "", preview: false, saved: false, busy: false, searched: false,
       error: "", timer: null, filter: null, revision: 0, disposed: false,
       types: [
@@ -314,6 +321,34 @@ export default {
     clearInterval(this.timer);
   },
   methods: {
+    async showComparison(index) {
+      await this.$nextTick();
+      const item = this.groups[index];
+      if (item) {
+        this.$refs["comparison-" + item.Center.UID]?.[0]?.open();
+      }
+    },
+    async moveComparison(index, direction) {
+      const next = index + direction;
+      if (next >= 0 && next < this.groups.length) {
+        return this.showComparison(next);
+      }
+      this.page += direction;
+      if (this.saved) {
+        await this.showSaved(true);
+      } else {
+        await this.refresh(this.preview, true);
+      }
+      return this.showComparison(direction > 0 ? 0 : this.groups.length - 1);
+    },
+    async finishComparison(group, index, result) {
+      this.reviewAlbum = result.AlbumUID || "";
+      await this.refresh(this.preview, true);
+      const current = this.groups.findIndex(item => item.Center.UID === group.Center.UID && item.Version === group.Version);
+      if (!this.reviewAlbum) {
+        this.showComparison(current < 0 ? index : current + 1);
+      }
+    },
     setRange(id, range) {
       [this.searchMinimum[id], this.searchMaximum[id]] = range;
     },

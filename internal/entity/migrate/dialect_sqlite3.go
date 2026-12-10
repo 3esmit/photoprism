@@ -190,4 +190,10 @@ var DialectSQLite3 = Migrations{
 		Stage:      "main",
 		Statements: []string{"ALTER TABLE similarity_matches ADD COLUMN inputs TEXT;"},
 	},
+	{
+		ID:         "20261210-000002",
+		Dialect:    "sqlite3",
+		Stage:      "main",
+		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_review_decisions (\n  owner VARCHAR(42) NOT NULL,\n  left_uid VARCHAR(80) NOT NULL,\n  right_uid VARCHAR(80) NOT NULL,\n  album_uid VARCHAR(42) NOT NULL DEFAULT '',\n  PRIMARY KEY (owner, left_uid, right_uid)\n);"},
+	},
 }

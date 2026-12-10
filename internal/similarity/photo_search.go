@@ -259,6 +259,9 @@ func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q P
 		}
 	}
 	sel.catalog, err = newPhotoMatchCatalog(files, sel.centers, f)
+	if err == nil {
+		sel.catalog.excluded, err = reviewDecisions(db, s)
+	}
 	return sel, err
 }
 

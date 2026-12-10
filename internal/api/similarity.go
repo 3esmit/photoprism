@@ -29,6 +29,7 @@ func Similarity(router *gin.RouterGroup) {
 	group.POST("/scans/:id", StartSimilarityScan)
 	group.DELETE("/scans/:id", CancelSimilarityScan)
 	group.POST("/groups", SearchSimilarityGroups)
+	group.POST("/review", ReviewSimilarity)
 	group.POST("/duplicates/shortcuts/preview", PreviewWindowsShortcuts)
 	group.POST("/duplicates/shortcuts/apply", ApplyWindowsShortcuts)
 	group.POST("/pairs/dhash", SearchDHashPairs)

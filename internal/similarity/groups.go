@@ -143,9 +143,13 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 			items[i.UID] = i
 		}
 	}
+	excluded, err := reviewDecisions(db, session)
+	if err != nil {
+		return result, err
+	}
 	votes := map[pair]map[string]Evidence{}
 	add := func(a, b Item, e Evidence) {
-		if !acceptStack(filter.Stack, sameStack(a, b, centers)) || e.Score > filter.upper(e.Algorithm) {
+		if excluded[findingPairKey(a, b)] || !acceptStack(filter.Stack, sameStack(a, b, centers)) || e.Score > filter.upper(e.Algorithm) {
 			return
 		}
 		if a.UID == b.UID {

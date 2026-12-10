@@ -304,4 +304,10 @@ var DialectMySQL = Migrations{
 		Stage:      "main",
 		Statements: []string{"ALTER TABLE similarity_matches ADD COLUMN IF NOT EXISTS inputs VARCHAR(64);"},
 	},
+	{
+		ID:         "20261210-000002",
+		Dialect:    "mysql",
+		Stage:      "main",
+		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_review_decisions (\n  owner VARCHAR(42) NOT NULL,\n  left_uid VARCHAR(80) NOT NULL,\n  right_uid VARCHAR(80) NOT NULL,\n  album_uid VARCHAR(42) NOT NULL DEFAULT '',\n  PRIMARY KEY (owner, left_uid, right_uid)\n);"},
+	},
 }

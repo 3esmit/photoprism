@@ -28,6 +28,10 @@
       <v-progress-linear :indeterminate="!progress?.Total" :model-value="progress?.Total ? progress.Processed * 100 / progress.Total : 0" />
       <span v-if="progress?.Total" class="text-caption">{{ $gettext("Search Progress") }} · {{ progress.Processed }} / {{ progress.Total }}</span>
     </div>
+    <v-alert v-if="reviewAlbum" type="success" density="compact" closable>
+      {{ $gettext("Sequence created") }}
+      <v-btn variant="text" :to="{name: 'album', params: {album: reviewAlbum, slug: 'view'}}">{{ $gettext("Open sequence") }}</v-btn>
+    </v-alert>
     <v-alert v-if="bulkResult" type="success" density="compact" closable>
       {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
     </v-alert>
@@ -49,7 +53,7 @@
         <span>{{ history.length + 1 }}</span>
         <v-btn :disabled="!result.Next || busy" @click="search(result.Next, 'next')">{{ $gettext("Next") }}</v-btn>
       </div>
-      <v-card v-for="pair in result.Pairs" :key="pair.Left.FileUID + '/' + pair.Right.FileUID" class="my-3 pa-3" variant="outlined">
+      <v-card v-for="(pair, index) in result.Pairs" :key="comparisonKey(pair)" class="my-3 pa-3" variant="outlined">
         <strong>{{ $gettext("Confirmations") }} {{ pair.Votes.length }} / {{ selected.length }} · {{ $gettext("Mean Similarity") }} {{ formatScore(pair.Score) }}%</strong>
         <div v-for="vote in pair.Votes" :key="vote.Algorithm" class="text-body-2">
           {{ vote.Algorithm }} · {{ formatScore(vote.Score) }}% · {{ $gettext("Raw Score") }} {{ vote.Native }}
@@ -63,7 +67,9 @@
             <v-btn v-if="fileUID !== item.FileUID" :disabled="saving" size="small" variant="text" @click="neighbors(item.FileUID)">{{ $gettext("Find matches for this file") }}</v-btn>
           </v-list-item>
         </v-list>
-        <similarity-compare :items="[pair.Left,pair.Right]" />
+        <similarity-compare :ref="comparisonKey(pair)" :items="[pair.Left,pair.Right]" :review="reviewPair(pair)"
+          :previous-finding="index > 0 || history.length > 0" :next-finding="index + 1 < result.Pairs.length || !!result.Next"
+          @navigate="moveComparison(index, $event)" @reviewed="finishComparison(pair, index, $event)" />
         <v-btn v-if="!pair.Stacked && canUpdate" :disabled="busy || pair.StackConflict" @click="selectPair(pair)">{{ $gettext("Stack selected files") }}</v-btn>
         <span v-if="pair.Stacked">{{ $gettext("Already stacked") }}</span>
         <span v-if="pair.StackConflict">{{ $gettext("Files belong to different stacks.") }}</span>
@@ -119,7 +125,7 @@ export default {
     return {
       selected: ["dhash"], ranges: { dhash: [90, 100] }, quorum: 1, stackMode: "all", fileUID: this.source,
       result: null, applied: null, cursor: "", history: [], error: "", request: null, progress: null, timer: null,
-      chosen: null, preferred: "", bulkDialog: false, bulkResult: null, saving: false, disposed: false,
+      chosen: null, reviewAlbum: "", preferred: "", bulkDialog: false, bulkResult: null, saving: false, disposed: false,
     };
   },
   computed: {
@@ -160,6 +166,45 @@ export default {
     this.cancel();
   },
   methods: {
+    comparisonKey(pair) {
+      return pair.Left.FileUID + "/" + pair.Right.FileUID;
+    },
+    reviewPair(pair) {
+      if (!this.applied || !this.canUpdate) {
+        return null;
+      }
+      return { Pair: {
+        Filter: this.applied, Version: pair.Version, Left: pair.Left.FileUID, Right: pair.Right.FileUID,
+        LeftHash: pair.Left.Hash, RightHash: pair.Right.Hash,
+      } };
+    },
+    async showComparison(index) {
+      await this.$nextTick();
+      const item = this.result?.Pairs[index];
+      if (item) {
+        this.$refs[this.comparisonKey(item)]?.[0]?.open();
+      }
+    },
+    async moveComparison(index, direction) {
+      const next = index + direction;
+      if (next >= 0 && next < this.result.Pairs.length) {
+        return this.showComparison(next);
+      }
+      if (direction > 0) {
+        await this.search(this.result.Next, "next");
+      } else {
+        await this.previous();
+      }
+      return this.showComparison(direction > 0 ? 0 : (this.result?.Pairs.length || 0) - 1);
+    },
+    async finishComparison(pair, index, result) {
+      this.reviewAlbum = result.AlbumUID || "";
+      await this.search(this.cursor, "current");
+      const current = this.result?.Pairs.findIndex(item => item.Version === pair.Version) ?? -1;
+      if (!this.reviewAlbum) {
+        this.showComparison(current < 0 ? index : current + 1);
+      }
+    },
     afterEnter() {
       this.$view.enter(this);
     },
@@ -286,7 +331,7 @@ export default {
           this.history.push(this.cursor);
         } else if (move === "previous") {
           this.history.pop();
-        } else {
+        } else if (move !== "current") {
           this.history = [];
         }
         this.cursor = cursor;

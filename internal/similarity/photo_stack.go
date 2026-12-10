@@ -20,6 +20,19 @@ type PhotoStackRequest struct {
 }
 
 func StackPhotoPair(ctx context.Context, conf *config.Config, s *entity.Session, r PhotoStackRequest) error {
+	return withPhotoPair(ctx, conf, s, r, func(tx *gorm.DB, p PhotoPair, centers map[string]string) error {
+		if p.Stacked || p.StackConflict {
+			return errors.New("pair or stack changed; search again")
+		}
+		if r.Preferred != "" && r.Preferred != p.Left.UID && r.Preferred != p.Right.UID {
+			return errors.New("invalid preferred photo")
+		}
+		return saveReviewedStack(tx, s, []Item{p.Left, p.Right}, r.Preferred, centers)
+	})
+}
+
+func withPhotoPair(ctx context.Context, conf *config.Config, s *entity.Session, r PhotoStackRequest,
+	run func(tx *gorm.DB, p PhotoPair, centers map[string]string) error) error {
 	q := r.Filter
 	q.Cursor = ""
 	q.Count = 1
@@ -68,22 +81,10 @@ func StackPhotoPair(ctx context.Context, conf *config.Config, s *entity.Session,
 			return errors.New("pair no longer matches the filters")
 		}
 		p := sel.pair(hits[0], photoFilterKey(q, f))
-		if p.Version != r.Version || p.Left.FileUID != r.Left || p.Right.FileUID != r.Right || p.Left.Hash != r.LeftHash || p.Right.Hash != r.RightHash || p.Stacked || p.StackConflict {
+		if p.Version != r.Version || p.Left.FileUID != r.Left || p.Right.FileUID != r.Right || p.Left.Hash != r.LeftHash || p.Right.Hash != r.RightHash {
 			return errors.New("pair or stack changed; search again")
 		}
-		preferred := r.Preferred
-		if preferred != "" && preferred != p.Left.UID && preferred != p.Right.UID {
-			return errors.New("invalid preferred photo")
-		}
-		plan := bulkPlan{centers: sel.centers, claimed: make(map[string]bool)}
-		plan.add(p.Left, []Item{p.Right})
-		if len(plan.groups) != 1 {
-			return errors.New("stack unavailable")
-		}
-		if preferred != "" && sel.centers[p.Left.UID] == "" && sel.centers[p.Right.UID] == "" {
-			plan.groups[0].PreferredUID = preferred
-		}
-		return plan.save(tx, s, &BulkResult{})
+		return run(tx, p, sel.centers)
 	})
 }
 

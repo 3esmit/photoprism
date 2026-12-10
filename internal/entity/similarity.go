@@ -36,3 +36,12 @@ type SimilarityStackMember struct {
 	PhotoUID  string `gorm:"column:photo_uid;primaryKey;size:42"`
 	CenterUID string `gorm:"column:center_uid;index;size:42"`
 }
+
+// SimilarityReviewDecision hides a confirmed finding for the reviewing user.
+// AlbumUID links sequence decisions to their chronological album.
+type SimilarityReviewDecision struct {
+	Owner    string `gorm:"primaryKey;size:42"`
+	LeftUID  string `gorm:"primaryKey;size:80"`
+	RightUID string `gorm:"primaryKey;size:80"`
+	AlbumUID string `gorm:"size:42;not null;default:''"`
+}
