@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/photoprism/photoprism/internal/config"
@@ -32,12 +33,15 @@ var ErrPairSource = errors.New("file unavailable")
 
 type PairQuery struct {
 	Minimum         float64
+	Maximum         *float64
+	Stack           string
+	target          string
 	FileUID, Cursor string
 	Count           int
 }
 
 func (q PairQuery) Validate() error {
-	if math.IsNaN(q.Minimum) || q.Minimum < 0 || q.Minimum > 100 || q.Count < 1 || q.Count > 250 || len(q.Cursor) > 160 || len(q.FileUID) > 42 {
+	if !validStack(q.Stack) || q.Maximum != nil && (math.IsNaN(*q.Maximum) || *q.Maximum < q.Minimum || *q.Maximum > 100) || math.IsNaN(q.Minimum) || q.Minimum < 0 || q.Minimum > 100 || q.Count < 1 || q.Count > 250 || len(q.Cursor) > 160 || len(q.FileUID) > 42 {
 		return errors.New("invalid pair search")
 	}
 	return nil
@@ -142,15 +146,21 @@ var blockCache struct {
 
 // SearchPairs pages direct positive dHash evidence without publishing matches or changing stacks.
 func SearchPairs(ctx context.Context, conf *config.Config, session *entity.Session, q PairQuery) (PairPage, error) {
+	return searchPairs(ctx, conf.Db().WithContext(ctx), conf, session, q)
+}
+func searchPairs(ctx context.Context, db *gorm.DB, conf *config.Config, session *entity.Session, q PairQuery) (PairPage, error) {
 	result := PairPage{Pairs: []HashPair{}, SourceReady: q.FileUID == ""}
 	if e := q.Validate(); e != nil {
 		return result, e
 	}
-	db := conf.Db().WithContext(ctx)
+
 	alg, _ := Find("dhash")
 	scope := alg.scope(sourceQuery(db))
 	if session != nil {
 		scope = search.ScopeVisiblePhotos(scope, session)
+	}
+	if q.target != "" {
+		scope = scope.Where("files.file_uid IN ?", []string{q.FileUID, q.target})
 	}
 	var rows []hashRow
 	err := scope.Joins("LEFT JOIN similarity_prints sp ON sp.file_uid=files.file_uid AND sp.algorithm=?", alg.ID).
@@ -162,7 +172,11 @@ func SearchPairs(ctx context.Context, conf *config.Config, session *entity.Sessi
 	}
 	version := fingerprintVersion()
 	result.Eligible = len(rows)
-	c := hashCatalog{}
+	centers, err := stackCenters(db)
+	if err != nil {
+		return result, err
+	}
+	c := hashCatalog{stack: q.Stack, maximum: q.Maximum, centers: centers}
 	digest := sha256.New()
 	fresh := make([]entity.SimilarityPrint, 0)
 	found := false
@@ -231,9 +245,10 @@ func SearchPairs(ctx context.Context, conf *config.Config, session *entity.Sessi
 	snapshot := hex.EncodeToString(digest.Sum(nil))
 	// Seek by stable logical IDs so that new signatures do not invalidate later pages.
 	// Newly indexed pairs before the cursor are visible on a fresh search.
-	token := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("dhash-pairs-v1/%s/%g", q.FileUID, q.Minimum))))
+	token := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("dhash-pairs-v2/%s/%g/%g/%s", q.FileUID, q.Minimum, c.upper(), q.Stack))))
 	after := pairPosition{-1, -1}
-	if q.Cursor != "" {
+	native := strings.HasPrefix(q.Cursor, token+".n.")
+	if q.Cursor != "" && !native {
 		parts := strings.Split(q.Cursor, ".")
 		if len(parts) != 3 || parts[0] != token || parts[1] == "" || parts[2] == "" {
 			return result, ErrPairCursor
@@ -267,9 +282,22 @@ func SearchPairs(ctx context.Context, conf *config.Config, session *entity.Sessi
 		blockCache.Unlock()
 	}
 	var more bool
-	result.Pairs, after, more, err = c.page(ctx, q.Minimum, sourceIndex, q.Count, after)
-	if more {
-		result.Next = fmt.Sprintf("%s.%s.%s", token, c.files[c.starts[after.Left]].UID, c.files[c.starts[after.Right]].UID)
+	if !native {
+		result.Pairs, after, more, err = c.page(ctx, q.Minimum, sourceIndex, q.Count, after)
+		if more {
+			result.Next = fmt.Sprintf("%s.%s.%s", token, c.files[c.starts[after.Left]].UID, c.files[c.starts[after.Right]].UID)
+			return result, err
+		}
+		if err != nil {
+			return result, err
+		}
+	}
+	if q.Stack != "unstacked" {
+		cursor := ""
+		if native {
+			cursor = strings.TrimPrefix(q.Cursor, token+".n.")
+		}
+		result.Next, err = c.nativePage(ctx, &result.Pairs, q, sourceIndex, cursor, token)
 	}
 	return result, err
 }

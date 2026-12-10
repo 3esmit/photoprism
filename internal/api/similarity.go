@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -28,6 +29,9 @@ func Similarity(router *gin.RouterGroup) {
 	group.DELETE("/scans/:id", CancelSimilarityScan)
 	group.POST("/groups", SearchSimilarityGroups)
 	group.POST("/pairs/dhash", SearchDHashPairs)
+	group.POST("/comparison/frames", SimilarityFramePage)
+	group.GET("/comparison/frame/:uid/:hash/:sample", SimilarityFrameImage)
+	group.POST("/pairs/dhash/stack", StackDHashPair)
 	group.GET("/stacks", ListSimilarityStacks)
 	group.POST("/stacks", ApplySimilarityStacks)
 	group.DELETE("/stacks/:uid", UndoSimilarityStack)
@@ -68,9 +72,10 @@ func SearchDHashPairs(c *gin.Context) {
 }
 
 type similarityStackRequest struct {
-	Filter    similarity.Filter
-	Versions  []string
-	Preferred map[string]string
+	Confirmations int
+	Filter        similarity.Filter
+	Versions      []string
+	Preferred     map[string]string
 }
 
 type similarityCatalogResponse struct {
@@ -239,7 +244,18 @@ func ApplySimilarityStacks(c *gin.Context) {
 		AbortBadRequest(c, err)
 		return
 	}
-	if err := similarity.Apply(get.Config().Db().WithContext(c.Request.Context()), s, req.Filter, req.Versions, req.Preferred); err != nil {
+	var err error
+	db := get.Config().Db().WithContext(c.Request.Context())
+	if req.Confirmations != 0 {
+		if len(req.Versions) != 1 {
+			AbortBadRequest(c, errors.New("select one group"))
+			return
+		}
+		err = similarity.ApplyOne(db, s, req.Filter, req.Versions[0], req.Preferred, req.Confirmations)
+	} else {
+		err = similarity.Apply(db, s, req.Filter, req.Versions, req.Preferred)
+	}
+	if err != nil {
 		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
@@ -262,6 +278,62 @@ func UndoSimilarityStack(c *gin.Context) {
 		return
 	}
 	if err := similarity.Undo(get.Config().Db().WithContext(c.Request.Context()), s, c.Param("uid")); err != nil {
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func SimilarityFramePage(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionSearch)
+	if s.Abort(c) {
+		return
+	}
+	q := similarity.FrameQuery{Maximum: 100, Count: 100}
+	LimitRequestBodyBytes(c, MaxMutationRequestBytes)
+	if err := c.ShouldBindJSON(&q); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	page, err := similarity.ComparisonFrames(get.Config().Db().WithContext(c.Request.Context()), s, q)
+	if err != nil {
+		AbortEntityNotFound(c)
+		return
+	}
+	c.JSON(http.StatusOK, page)
+}
+
+func SimilarityFrameImage(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionSearch)
+	if s.Abort(c) {
+		return
+	}
+	index, err := strconv.Atoi(c.Param("sample"))
+	if err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	path, at, err := similarity.FrameImage(c.Request.Context(), get.Config(), s, c.Param("uid"), c.Param("hash"), index)
+	if err != nil {
+		AbortEntityNotFound(c)
+		return
+	}
+	c.Header("X-Frame-Time", strconv.FormatFloat(at, 'f', 9, 64))
+	c.File(path)
+}
+
+func StackDHashPair(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionUpdate)
+	if s.Abort(c) {
+		return
+	}
+	var req similarity.PairStackRequest
+	LimitRequestBodyBytes(c, MaxMutationRequestBytes)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	if err := similarity.StackPair(c.Request.Context(), get.Config(), s, req); err != nil {
 		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}

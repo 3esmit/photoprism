@@ -2,8 +2,9 @@
   <v-container fluid class="pa-0">
     <v-form @submit.prevent="search('')">
       <v-row density="compact">
-        <v-col cols="12" sm="3"><v-number-input v-model="minimum" :label="$gettext('Minimum Similarity')" :min="0" :max="100" :precision="1" suffix="%" control-variant="hidden" /></v-col>
-        <v-col cols="12" sm="6"><v-text-field v-model.trim="fileUID" :label="$gettext('File UID (optional)')" clearable /></v-col>
+        <v-col cols="12" md="4"><score-range label="dHash" :model-value="[minimum,maximum]" @update:model-value="setRange" /></v-col>
+        <v-col cols="12" md="3"><stack-filter v-model="stackMode" /></v-col>
+        <v-col cols="12" md="3"><v-text-field v-model.trim="fileUID" :label="$gettext('File UID (optional)')" clearable /></v-col>
         <v-col class="d-flex align-center"><v-btn type="submit" :disabled="minimum == null || busy">{{ $gettext("Search") }}</v-btn></v-col>
       </v-row>
     </v-form>
@@ -32,21 +33,37 @@
             <v-btn v-if="fileUID !== item.FileUID" size="small" variant="text" @click="neighbors(item.FileUID)">{{ $gettext("Find matches for this file") }}</v-btn>
           </v-list-item>
         </v-list>
+        <similarity-compare :items="[pair.Left,pair.Right]" />
+        <v-btn v-if="!pair.Stacked && !$config.deny('photos','update')" :disabled="busy || pair.StackConflict" @click="selectPair(pair)">{{ $gettext("Stack selected files") }}</v-btn>
+        <span v-if="pair.Stacked">{{ $gettext("Already stacked") }}</span>
+        <span v-if="pair.StackConflict">{{ $gettext("Files belong to different stacks.") }}</span>
       </v-card>
     </template>
+    <v-dialog :model-value="!!chosen" max-width="600" @update:model-value="chosen=null">
+      <v-card v-if="chosen" :title="$gettext('Stack selected files')">
+        <v-card-text><p v-if="chosen.ExtendsStack">{{ $gettext("The existing stack keeps its default.") }}</p><v-radio-group v-else v-model="preferred" :label="$gettext('Default Photo')">
+          <v-radio v-for="item in [chosen.Left,chosen.Right]" :key="item.FileUID" :value="item.UID" :label="item.Name" />
+        </v-radio-group></v-card-text>
+        <v-card-actions><v-btn @click="chosen=null">{{ $gettext("Cancel") }}</v-btn><v-btn :disabled="busy" @click="stackPair">{{ $gettext("Stack selected files") }}</v-btn></v-card-actions>
+      </v-card>
+    </v-dialog>
   </v-container>
 </template>
 <script>
+import ScoreRange from "./score-range.vue";
+import StackFilter from "./stack-filter.vue";
+import SimilarityCompare from "./similarity-compare.vue";
 import api from "common/api";
 
 export default {
   name: "PLibraryDHashPairs",
+  components: { ScoreRange, StackFilter, SimilarityCompare },
   props: { source: { type: String, default: "" } },
   data() {
-    return { fileUID: this.source, minimum: 90, result: null, cursor: "", history: [], busy: false, error: "", request: null };
+    return { fileUID: this.source, minimum: 90, maximum:100,stackMode:"all",chosen:null,preferred:"", result: null, cursor: "", history: [], busy: false, error: "", request: null };
   },
   watch: {
-    minimum: "reset",
+    minimum: "reset", maximum:"reset", stackMode:"reset",
     fileUID: "reset",
   },
   mounted() {
@@ -56,7 +73,33 @@ export default {
     this.request?.abort();
   },
   methods: {
+    setRange(range) {
+      [this.minimum,this.maximum]=range;
+    },
+    selectPair(pair) {
+      const {Left:a,Right:b}=pair;
+      const pixels=i=>i.Width*i.Height;
+      const best=pixels(a)>pixels(b) || pixels(a)===pixels(b) && a.Size>=b.Size ? a : b;
+      this.preferred=best.UID; this.chosen=pair;
+    },
+    async stackPair() {
+      const pair=this.chosen;
+      if (!pair || this.busy) {
+        return;
+      }
+      this.busy=true;
+      try {
+        await api.post("similarity/pairs/dhash/stack",{Filter:{Minimum:this.minimum,Maximum:this.maximum,Stack:this.stackMode,FileUID:this.fileUID||""},
+          Left:pair.Left.FileUID,Right:pair.Right.FileUID,LeftHash:pair.Left.Hash,RightHash:pair.Right.Hash,Preferred:this.preferred});
+        this.chosen=null;await this.search("");
+      } catch (err) {
+        this.error=err.response?.data?.error || err.message;this.chosen=null;
+      } finally {
+        this.busy=false;
+      }
+    },
     reset() {
+      this.chosen=null;
       this.request?.abort();
       this.result = null;
       this.history = [];
@@ -79,7 +122,7 @@ export default {
       this.busy = true;
       this.error = "";
       try {
-        const { data } = await api.post("similarity/pairs/dhash", { Minimum: this.minimum, FileUID: this.fileUID || "", Cursor: cursor, Count: 25 }, { signal: request.signal });
+        const { data } = await api.post("similarity/pairs/dhash", { Minimum: this.minimum, Maximum:this.maximum, Stack:this.stackMode, FileUID: this.fileUID || "", Cursor: cursor, Count: 25 }, { signal: request.signal });
         if (request.signal.aborted) {
           return;
         }

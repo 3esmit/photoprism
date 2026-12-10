@@ -67,7 +67,7 @@ func TestDHashExactPairs(t *testing.T) {
 								distance := bits.OnesCount64(c.codes[a] ^ c.codes[b])
 								score := 100 - float64(distance)*100/64
 								if score >= min && score > winner.Score {
-									winner = HashPair{c.files[a], c.files[b], distance, score}
+									winner = HashPair{Left: c.files[a], Right: c.files[b], Distance: distance, Score: score}
 								}
 							}
 						}

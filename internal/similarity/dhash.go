@@ -9,11 +9,14 @@ import (
 // Each range of file codes belongs to one visible photo. Both photos and files
 // are ordered by UID, so ties and pagination do not depend on SQL query plans.
 type hashCatalog struct {
-	codes  []uint64
-	files  []Item
-	starts []int // sentinel at the end
-	owners []int
-	blocks [4]map[uint16][]int
+	stack   string
+	maximum *float64
+	centers map[string]string
+	codes   []uint64
+	files   []Item
+	starts  []int // sentinel at the end
+	owners  []int
+	blocks  [4]map[uint16][]int
 }
 
 func (c *hashCatalog) indexBlocks() {
@@ -75,9 +78,12 @@ func (c *hashCatalog) candidates(start, end, radius int) ([]int, bool) {
 }
 
 type HashPair struct {
-	Left, Right Item
-	Distance    int
-	Score       float64
+	Left, Right   Item
+	Distance      int
+	Score         float64
+	Stacked       bool
+	StackConflict bool
+	ExtendsStack  bool
 }
 type pairPosition struct{ Left, Right int }
 
@@ -86,7 +92,7 @@ func (c *hashCatalog) bestDistance(start, end, photo int) (distance, left, right
 	for a := start; a < end; a++ {
 		for b := c.starts[photo]; b < c.starts[photo+1]; b++ {
 			d := bits.OnesCount64(c.codes[a] ^ c.codes[b])
-			if d < distance {
+			if (c.maximum == nil || scoreFor(d) <= *c.maximum) && d < distance {
 				distance, left, right = d, a, b
 				if d == 0 {
 					return
@@ -115,6 +121,9 @@ func (c *hashCatalog) page(ctx context.Context, minimum float64, source, count i
 			return nil, last, false, err
 		}
 		a, b := c.starts[i], c.starts[i+1]
+		if c.stack == "stacked" && c.centers[c.files[a].UID] == "" {
+			continue
+		}
 		lo := i + 1
 		if source >= 0 {
 			a, b = source, source+1
@@ -138,17 +147,17 @@ func (c *hashCatalog) page(ctx context.Context, minimum float64, source, count i
 			if indexed {
 				j = candidates[k]
 			}
-			if i == j {
+			if i == j || !acceptStack(c.stack, sameStack(c.files[a], c.files[c.starts[j]], c.centers)) {
 				continue
 			}
 			distance, left, right := c.bestDistance(a, b, j)
-			if distance > radius {
+			if distance > radius || scoreFor(distance) > c.upper() {
 				continue
 			}
 			if len(result) == count {
 				return result, last, true, nil
 			}
-			result = append(result, HashPair{c.files[left], c.files[right], distance, 100 * float64(64-distance) / 64})
+			result = append(result, c.hit(left, right, distance))
 			last = pairPosition{i, j}
 		}
 	}

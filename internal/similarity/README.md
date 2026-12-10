@@ -70,3 +70,11 @@ In Library → Duplicates and Similar Media → dHash pairs, choose a minimum an
 The search reads existing dHash signatures and caches their eight-byte representation in `similarity_prints` under `dhash-u64-v1`. Deleting only these derived records rebuilds the cache on the next query. Changing the threshold does not extract signatures or publish matches. Coverage counts eligible **files**. Missing, obsolete or invalid signatures and historical preview signatures awaiting verification are reported separately. Preview verification runs in the background. Search again to include newly verified files. New photo scans save compact dHash codes together with their indexed input revisions. Published groups, stacking and multi-algorithm evidence are separate operations.
 
 To reproduce the comparator benchmark on 100,000 deterministic signatures, run `PHOTOPRISM_BENCH_DHASH=1 go test ./internal/similarity -run '^TestDHash100k$' -count=1 -v`. This reports retained heap, per-file p50/p95, first global page and time to exhaust all global pages. The `TestDHashExactPairs` oracle covers the flat and block-index paths, threshold boundaries, multi-file photos and pagination.
+
+### Reviewing matches
+
+Group and dHash searches accept optional inclusive maximum scores and a stack filter (`all`, `stacked`, or `unstacked`). Native files under the same library item and logical items sharing a saved stack qualify as stacked. Native file pairs follow logical pairs in the dHash cursor.
+
+**Show comparison** cycles through photos or matched video samples. Photo-in-video scores use every eligible sample within the selected interval. VPDQ uses the matching samples on the winning temporal alignment. The frame service uses the scanner’s one-frame-per-second FFmpeg filter and the original frame timestamp for playback. Whole-video algorithms use simultaneous playback from the beginning. When a published match lacks verifiable input revisions, the comparison reports partial coverage.
+
+**Stack selected files** reviews one finding under the current filters. The server checks visibility, version, score range, membership and the requested quorum again before saving. An individually confirmed match on a partially covered algorithm can be saved. Bulk stacking still requires a complete preview. Photo-in-video evidence is for review only.

@@ -6243,3 +6243,66 @@ msgstr "Buscar pares deste arquivo"
 
 msgid "Verifying saved preview signatures"
 msgstr "Validando assinaturas de prévias"
+
+msgid "Show comparison"
+msgstr "Mostrar comparação"
+
+msgid "Maximum Similarity"
+msgstr "Similaridade máxima"
+
+msgid "Stack filter"
+msgstr "Empilhamento"
+
+msgid "Show all pairs"
+msgstr "Mostrar tudo"
+
+msgid "Only stacked pairs"
+msgstr "Apenas pares já empilhados"
+
+msgid "Only unstacked pairs"
+msgstr "Apenas pares não empilhados"
+
+msgid "Play sequence"
+msgstr "Reproduzir sequência"
+
+msgid "Pause sequence"
+msgstr "Pausar sequência"
+
+msgid "Play video"
+msgstr "Reproduzir vídeo"
+
+msgid "Play video from this frame"
+msgstr "Reproduzir vídeo daqui"
+
+msgid "Whole-video match"
+msgstr "Correspondência do vídeo inteiro"
+
+msgid "Comparison position"
+msgstr "Posição na comparação"
+
+msgid "Video position"
+msgstr "Posição no vídeo"
+
+msgid "Load more matching frames"
+msgstr "Carregar mais quadros correspondentes"
+
+msgid "Frame signatures are unavailable for this revision."
+msgstr "As assinaturas dos quadros estão indisponíveis para esta revisão."
+
+msgid "Unable to load the matching frame."
+msgstr "Não foi possível carregar o quadro correspondente."
+
+msgid "Unable to play this video."
+msgstr "Não foi possível reproduzir este vídeo."
+
+msgid "Files belong to different stacks."
+msgstr "Os arquivos pertencem a pilhas diferentes."
+
+msgid "The existing stack keeps its default."
+msgstr "A foto padrão da pilha existente será mantida."
+
+msgid "Already stacked"
+msgstr "Já empilhados"
+
+msgid "Stack selected files"
+msgstr "Empilhar"

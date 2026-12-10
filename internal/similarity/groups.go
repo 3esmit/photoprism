@@ -18,16 +18,26 @@ import (
 
 // Filter selects applicable algorithms and their individual minimum scores.
 type Filter struct {
-	Minimum       map[string]float64
-	Quorum        int
-	Kind, Order   string
-	Offset, Count int
+	Minimum, Maximum map[string]float64
+	Stack            string
+	Quorum           int
+	Kind, Order      string
+	Offset, Count    int
 }
 
 // Validate checks the scope and pagination of a similarity request.
 func (f Filter) Validate() error {
 	if len(f.Minimum) == 0 || f.Quorum < 1 || f.Quorum > len(f.Minimum) {
 		return errors.New("select algorithms and a valid quorum")
+	}
+	if !validStack(f.Stack) {
+		return errors.New("invalid stack filter")
+	}
+	for id, hi := range f.Maximum {
+		lo, ok := f.Minimum[id]
+		if !ok || math.IsNaN(hi) || hi < lo || hi > 100 {
+			return errors.New("invalid score range")
+		}
 	}
 	for id, v := range f.Minimum {
 		if _, ok := Find(id); !ok || math.IsNaN(v) || v < 0 || v > 100 {
@@ -52,13 +62,16 @@ type Item struct {
 	Size                           int64
 	Width, Height                  int
 	Copy                           bool
+	LibraryUID                     string `json:",omitempty"`
 }
 
 // Evidence explains one vote for a pair of media items.
 type Evidence struct {
-	Algorithm     string
-	Score, Native float64
-	Detail        string
+	Algorithm           string
+	Score, Native       float64
+	Detail              string
+	LeftFile, RightFile string      `json:",omitempty"`
+	Files               [][2]string `json:",omitempty"`
 }
 
 // Member holds one independently matched item and the algorithms confirming it.
@@ -76,6 +89,7 @@ type Group struct {
 	PreferredUID string
 	StackUID     string
 	Stacked      bool
+	NativeStack  bool
 }
 
 // Result pages ranked groups and reports the scans needing a wider search.
@@ -93,8 +107,14 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 	if err := filter.Validate(); err != nil {
 		return result, err
 	}
+	centers, err := stackCenters(db)
+	if err != nil {
+		return result, err
+	}
+	var reviewer frameReviewer
+	defer reviewer.close()
 	var rows []struct {
-		FileUID, PhotoUID, FileName, FileHash, PhotoType string
+		FileUID, PhotoUID, FileName, FileHash, MediaType string
 		FileSize                                         int64
 		FileWidth, FileHeight                            int
 	}
@@ -102,14 +122,14 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 	if session != nil {
 		q = search.ScopeVisiblePhotos(q, session)
 	}
-	if err := q.Select("files.file_uid,files.photo_uid,files.file_name,files.file_hash,photos.photo_type,files.file_size,files.file_width,files.file_height").Order("CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END,files.file_primary DESC,files.id").Scan(&rows).Error; err != nil {
+	if err := q.Select("files.file_uid,files.photo_uid,files.file_name,files.file_hash,files.media_type,files.file_size,files.file_width,files.file_height").Order("CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END,files.file_primary DESC,files.id").Scan(&rows).Error; err != nil {
 		return result, err
 	}
 	items := map[string]Item{}
 	byFile := map[string]Item{}
 	byHash := map[string]Item{}
 	for _, r := range rows {
-		i := Item{UID: r.PhotoUID, FileUID: r.FileUID, Name: r.FileName, Kind: kindOf(r.PhotoType), Hash: r.FileHash, Size: r.FileSize, Width: r.FileWidth, Height: r.FileHeight}
+		i := Item{UID: r.PhotoUID, FileUID: r.FileUID, Name: r.FileName, Kind: kindOf(r.MediaType), Hash: r.FileHash, Size: r.FileSize, Width: r.FileWidth, Height: r.FileHeight}
 		byFile[i.FileUID] = i
 		if _, ok := byHash[i.Hash]; !ok {
 			byHash[i.Hash] = i
@@ -120,8 +140,16 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 	}
 	votes := map[pair]map[string]Evidence{}
 	add := func(a, b Item, e Evidence) {
-		if a.UID == b.UID {
+		if !acceptStack(filter.Stack, sameStack(a, b, centers)) || e.Score > filter.upper(e.Algorithm) {
 			return
+		}
+		if a.UID == b.UID {
+			if a.FileUID == "" || b.FileUID == "" || a.FileUID == b.FileUID {
+				return
+			}
+			a.LibraryUID, b.LibraryUID = a.UID, b.UID
+			a.UID, b.UID = a.FileUID, b.FileUID
+			items[a.UID], items[b.UID] = a, b
 		}
 		p := pair{a.UID, b.UID}
 		if p.left > p.right {
@@ -130,14 +158,29 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 		if votes[p] == nil {
 			votes[p] = map[string]Evidence{}
 		}
-		if old, ok := votes[p][e.Algorithm]; !ok || e.Score > old.Score {
+		old, exists := votes[p][e.Algorithm]
+		if e.Algorithm == "vpdq" || strings.HasSuffix(e.Algorithm, "-photo-in-video") {
+			witnesses := append(old.Files, [2]string{e.LeftFile, e.RightFile})
+			if exists && old.Score >= e.Score {
+				e = old
+			}
+			e.Files = witnesses
+			votes[p][e.Algorithm] = e
+		} else if !exists || e.Score > old.Score {
 			votes[p][e.Algorithm] = e
 		}
 	}
 	if _, ok := filter.Minimum["sha1"]; ok {
-		for _, r := range rows {
-			if r.FileHash != "" {
-				add(byHash[r.FileHash], byFile[r.FileUID], Evidence{"sha1", 100, 0, "identical bytes"})
+		seen := map[string][]Item{}
+		if filter.upper("sha1") == 100 {
+			for _, r := range rows {
+				if r.FileHash != "" {
+					item := byFile[r.FileUID]
+					for _, other := range seen[r.FileHash] {
+						add(other, item, Evidence{Algorithm: "sha1", Score: 100, Detail: "identical bytes"})
+					}
+					seen[r.FileHash] = append(seen[r.FileHash], item)
+				}
 			}
 		}
 	}
@@ -150,7 +193,7 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 			if owner, ok := byHash[d.FileHash]; ok && owner.Name != d.FileName {
 				copy := Item{UID: fmt.Sprintf("copy-%x", sha256.Sum256([]byte(d.FileRoot+"/"+d.FileName))), Name: d.FileName, Kind: owner.Kind, Hash: d.FileHash, Size: owner.Size, Width: owner.Width, Height: owner.Height, Copy: true}
 				items[copy.UID] = copy
-				add(owner, copy, Evidence{"sha1", 100, 0, "identical bytes"})
+				add(owner, copy, Evidence{Algorithm: "sha1", Score: 100, Detail: "identical bytes"})
 			}
 		}
 	}
@@ -173,34 +216,48 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 		}
 		algorithm, _ := Find(id)
 		var matches []entity.SimilarityMatch
-		if err := db.Where("generation = ? AND score >= ?", scan.Generation, min).Find(&matches).Error; err != nil {
+		if err := db.Where("generation = ? AND score >= ?", scan.Generation, min).Order("left_uid, right_uid").Find(&matches).Error; err != nil {
 			return result, err
 		}
 		for _, m := range matches {
 			a, ok := byFile[m.LeftUID]
 			b, bok := byFile[m.RightUID]
 			if ok && bok && a.Hash == m.LeftHash && b.Hash == m.RightHash && algorithm.accepts(a.Kind, b.Kind) {
-				add(a, b, Evidence{id, m.Score, m.Native, m.Detail})
+				if !acceptStack(filter.Stack, sameStack(a, b, centers)) {
+					continue
+				}
+				evidence := Evidence{Algorithm: id, Score: m.Score, Native: m.Native, Detail: m.Detail, LeftFile: m.LeftUID, RightFile: m.RightUID}
+				if m.Score > filter.upper(id) && algorithm.Kind == "photo-in-video" {
+					hits, err := reviewer.review(db, algorithm, m, min, filter.upper(id), 0, 0)
+					if err != nil {
+						return result, err
+					}
+					if hits.Partial && !slices.Contains(result.Partial, id) {
+						result.Partial = append(result.Partial, id)
+					}
+					if hits.Best <= 0 {
+						continue
+					}
+					evidence.Score, evidence.Native, evidence.Detail = hits.Best, hits.Native, hits.Detail
+				}
+				add(a, b, evidence)
 			}
 		}
 	}
 	sort.Strings(result.Pending)
 	sort.Strings(result.Partial)
 	grouped := rank(items, votes, filter)
-	var stacked []entity.SimilarityStackMember
-	if err := db.Find(&stacked).Error; err != nil {
-		return result, err
-	}
-	center := map[string]string{}
-	for _, s := range stacked {
-		center[s.PhotoUID] = s.CenterUID
-	}
 	for i := range grouped {
 		g := &grouped[i]
-		root := center[g.Center.UID]
-		g.Stacked = root != "" && center[root] == root
+		if g.Center.LibraryUID != "" {
+			g.NativeStack = true
+			g.Stacked = true
+			continue
+		}
+		root := centers[g.Center.UID]
+		g.Stacked = root != "" && centers[root] == root
 		for _, m := range g.Members {
-			if !m.Copy && center[m.UID] != root {
+			if !m.Copy && centers[m.UID] != root {
 				g.Stacked = false
 			}
 		}
@@ -360,6 +417,17 @@ func Saved(db *gorm.DB, session *entity.Session) ([]Group, error) {
 
 // Apply verifies the preview inside the transaction and records each original membership.
 func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string, preferred ...map[string]string) error {
+	return applyReviewed(db, s, f, versions, preferred, 0)
+}
+
+func ApplyOne(db *gorm.DB, s *entity.Session, f Filter, version string, preferred map[string]string, confirmations int) error {
+	if confirmations < 1 || confirmations > len(f.Minimum) {
+		return errors.New("invalid confirmations")
+	}
+	return applyReviewed(db, s, f, []string{version}, []map[string]string{preferred}, confirmations)
+}
+
+func applyReviewed(db *gorm.DB, s *entity.Session, f Filter, versions []string, preferred []map[string]string, confirmations int) error {
 	if len(versions) == 0 || len(versions) > 1000 {
 		return errors.New("invalid preview")
 	}
@@ -372,7 +440,7 @@ func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string, preferre
 		if err != nil {
 			return err
 		}
-		if len(res.Pending) > 0 || len(res.Partial) > 0 {
+		if confirmations == 0 && (len(res.Pending) > 0 || len(res.Partial) > 0) {
 			return errors.New("scan is incomplete")
 		}
 		for _, g := range res.Groups {
@@ -380,9 +448,18 @@ func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string, preferre
 				continue
 			}
 			delete(wanted, g.Version)
+			if g.NativeStack {
+				return errors.New("files already share a library item")
+			}
 			members := []string{g.Center.UID}
 			for _, m := range g.Members {
 				if !m.Copy {
+					if len(m.Evidence) < confirmations {
+						continue
+					}
+					if confirmations > 0 && slices.ContainsFunc(m.Evidence, func(e Evidence) bool { return strings.HasSuffix(e.Algorithm, "-photo-in-video") }) {
+						continue
+					}
 					for _, e := range m.Evidence {
 						if strings.HasSuffix(e.Algorithm, "-photo-in-video") {
 							return errors.New("photo-in-video results are for review only")
@@ -392,6 +469,9 @@ func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string, preferre
 				}
 			}
 			if len(members) < 2 {
+				if confirmations > 0 {
+					return errors.New("no eligible members")
+				}
 				continue
 			}
 			center := g.PreferredUID
@@ -401,21 +481,8 @@ func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string, preferre
 			if !slices.Contains(members, center) {
 				return errors.New("the selected default does not belong to the preview")
 			}
-			for _, uid := range members {
-				var old entity.SimilarityStackMember
-				r := tx.Where("photo_uid = ?", uid).Limit(1).Find(&old)
-				if r.Error != nil {
-					return r.Error
-				}
-				if r.RowsAffected > 0 {
-					if old.CenterUID != center {
-						return errors.New("item already belongs to another stack")
-					}
-					continue
-				}
-				if err := tx.Create(&entity.SimilarityStackMember{PhotoUID: uid, CenterUID: center}).Error; err != nil {
-					return err
-				}
+			if err := saveStack(tx, members, center); err != nil {
+				return err
 			}
 		}
 		if len(wanted) > 0 {
