@@ -45,3 +45,11 @@ type SimilarityReviewDecision struct {
 	RightUID string `gorm:"primaryKey;size:80"`
 	AlbumUID string `gorm:"size:42;not null;default:''"`
 }
+
+// SimilarityDistinctPair is a library-wide decision about two indexed photos.
+// It remains applicable when a different matching algorithm finds the same pair.
+type SimilarityDistinctPair struct {
+	LeftUID    string `gorm:"primaryKey;size:42"`
+	RightUID   string `gorm:"primaryKey;size:42"`
+	ReviewedBy string `gorm:"size:42;not null"`
+}

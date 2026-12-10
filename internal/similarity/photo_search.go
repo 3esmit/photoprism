@@ -25,11 +25,12 @@ type PhotoPairQuery struct {
 	Algorithms                        []string
 	Minimum, Maximum                  map[string]float64
 	Quorum, Count                     int
+	IncludeIgnored                    bool
 	Stack, FileUID, Cursor, RequestID string
 }
 
 func (q PhotoPairQuery) filter() (Filter, error) {
-	f := Filter{Minimum: make(map[string]float64), Maximum: q.Maximum, Quorum: q.Quorum, Stack: q.Stack}
+	f := Filter{Minimum: make(map[string]float64), Maximum: q.Maximum, Quorum: q.Quorum, Stack: q.Stack, IncludeIgnored: q.IncludeIgnored}
 	ids := q.Algorithms
 	if ids == nil {
 		ids = []string{"dhash"}
@@ -260,13 +261,20 @@ func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q P
 	}
 	sel.catalog, err = newPhotoMatchCatalog(files, sel.centers, f)
 	if err == nil {
-		sel.catalog.excluded, err = reviewDecisions(db, s)
+		sel.catalog.excluded, err = reviewDecisions(db, s, f.IncludeIgnored)
+	}
+	if err == nil {
+		sel.catalog.distinct, err = loadDistinctPhotos(db)
 	}
 	return sel, err
 }
 
 func photoFilterKey(q PhotoPairQuery, f Filter) string {
-	data, _ := json.Marshal([]any{"photo-pairs-v1", q.FileUID, f.Minimum, f.Maximum, f.Quorum, f.Stack})
+	inputs := []any{"photo-pairs-v1", q.FileUID, f.Minimum, f.Maximum, f.Quorum, f.Stack}
+	if q.IncludeIgnored {
+		inputs = append(inputs, q.IncludeIgnored)
+	}
+	data, _ := json.Marshal(inputs)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 

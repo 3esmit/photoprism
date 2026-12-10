@@ -109,7 +109,7 @@ func StackAllPhotoPairs(ctx context.Context, conf *config.Config, s *entity.Sess
 		if !sel.sourceReady {
 			return errors.New("source signatures are unavailable")
 		}
-		plan := bulkPlan{centers: sel.centers, claimed: make(map[string]bool)}
+		plan := bulkPlan{centers: sel.centers, distinct: sel.catalog.distinct, claimed: make(map[string]bool)}
 		var anchor Item
 		var witnesses []PhotoMatchPair
 		used := make(map[string]bool)

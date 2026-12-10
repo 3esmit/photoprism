@@ -78,6 +78,7 @@
       <v-col cols="12" sm="6" lg="2"><v-select v-model="order" :items="sorts" item-title="title" :label="$gettext('Sort Order')" hide-details /></v-col>
       <v-col cols="12" sm="6" lg="3"><v-number-input v-model="quorum" :min="1" :max="Math.max(1, selected.length)" :label="$gettext('Confirmations to Stack')" hide-details /></v-col>
       <v-col cols="12" sm="4"><stack-filter v-model="stackMode" /></v-col>
+      <v-col cols="auto"><v-checkbox v-model="includeIgnored" :label="$gettext('Include ignored results')" density="compact" hide-details /></v-col>
       <v-col v-for="id in selected" :key="id" cols="12" md="6" lg="4">
         <div v-if="id === 'sha1'" class="pa-2">SHA-1 · 100%</div>
         <score-range v-else :label="algorithmTitle(id)" :model-value="[threshold(id), searchMaximum[id] ?? 100]"
@@ -89,6 +90,12 @@
         <v-btn v-if="canStack" :disabled="!selected.length || busy" @click="refresh(true)">{{ $gettext("Preview Stacks") }}</v-btn>
       </v-col>
     </v-row>
+    <similarity-batch v-if="!saved && !$config.deny('photos','update')" :count="checkedGroups.length" :total="groups.length"
+      :payload="{ Filter: filter, Confirmations: quorum, Versions: checkedGroups.map(group => group.Version) }" :disabled="busy"
+      @select-all="checkAllGroups" @done="finishBatch" />
+    <v-alert v-if="distinctResult" type="success" density="compact" closable @click:close="distinctResult = null">
+      {{ $gettext("Pairs marked distinct") }} {{ distinctResult.DistinctCount }} · {{ $gettext("Stacks saved") }} {{ distinctResult.StackCount }}
+    </v-alert>
     <v-alert v-if="error" class="mt-4" type="error" density="compact">{{ error }}</v-alert>
     <v-alert v-if="partial.length" type="info" density="compact">{{ $gettext("Partial scan coverage") }} · {{ partial.join(", ") }}</v-alert>
     <v-alert v-if="pending.length" class="mt-4" type="info" density="compact">
@@ -98,7 +105,7 @@
     <v-btn v-if="windowsShortcuts && !saved && selected.includes('sha1')" class="mt-4" :disabled="busy" @click="$refs.shortcuts.open()">{{ $gettext("Review all exact copies") }}</v-btn>
     <windows-shortcuts ref="shortcuts" @applied="refresh(false)" />
     <v-progress-linear v-if="busy" indeterminate />
-    <v-alert v-if="reviewAlbum" type="success" density="compact" closable>
+    <v-alert v-if="reviewAlbum" type="success" density="compact" closable @click:close="reviewAlbum = ''">
       {{ $gettext("Sequence created") }}
       <v-btn variant="text" :to="{name: 'album', params: {album: reviewAlbum, slug: 'view'}}">{{ $gettext("Open sequence") }}</v-btn>
     </v-alert>
@@ -110,8 +117,18 @@
     <v-btn v-if="preview && stackable.length && !pending.length && !partial.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
     <v-card v-for="(group, index) in groups" :key="group.Center.UID" variant="outlined" class="my-3">
-      <v-card-title class="text-wrap">{{ group.Center.Name }}</v-card-title>
+      <v-card-title class="text-wrap d-flex ga-2 align-center">
+        <input v-if="!saved && !$config.deny('photos','update')" type="checkbox" :checked="selectedFindings.includes(group.Version)"
+          :aria-label="$gettext('Select result') + ' · ' + group.Center.Name" @change="checkGroup(group, $event.target.checked)" />
+        {{ group.Center.Name }}
+      </v-card-title>
       <v-card-subtitle>{{ $gettext("Matches") }} · {{ group.Members.length }}</v-card-subtitle>
+      <div class="px-4 pt-2">
+        <similarity-compare :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
+          :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: quorum } : null"
+          :previous-finding="index > 0 || page > 1" :next-finding="index + 1 < groups.length || page * count < total"
+          @navigate="moveComparison(index, $event)" @reviewed="finishComparison(group, index, $event)" />
+      </div>
       <v-card-text>
         <v-radio-group
           v-if="preview && canStack && group.Center.Kind === 'photo' && stackable.includes(group)"
@@ -144,10 +161,6 @@
           </v-list-item>
         </v-list>
         <v-btn v-if="windowsShortcuts && !saved && group.Members.some(m => m.Copy && m.Hash === group.Center.Hash)" :disabled="busy" class="me-2" @click="$refs.shortcuts.open(group.Center.Hash)">{{ $gettext("Review Windows shortcuts") }}</v-btn>
-        <similarity-compare :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
-          :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: quorum } : null"
-          :previous-finding="index > 0 || page > 1" :next-finding="index + 1 < groups.length || page * count < total"
-          @navigate="moveComparison(index, $event)" @reviewed="finishComparison(group, index, $event)" />
         <span v-if="group.Stacked">{{ $gettext("Already stacked") }}</span>
         <span v-else-if="!saved && !eligibleMembers(group).length" class="text-caption">{{ stackReason(group) }}</span>
         <v-btn v-if="!saved && !group.Stacked && !$config.deny('photos','update')" :disabled="busy || !canStack || !eligibleMembers(group).length" @click="reviewStack(group)">{{ $gettext("Stack selected files") }}</v-btn>
@@ -186,19 +199,21 @@
 import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
+import SimilarityBatch from "./similarity-batch.vue";
+import { nextFindingIndex } from "./next-similarity-finding";
 import api from "common/api";
 import PhotoPairs from "./photo-pairs.vue";
 import WindowsShortcuts from "./windows-shortcuts.vue";
 
 export default {
   name: "PPageLibrarySimilarity",
-  components: { PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
+  components: { SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
   data() {
     return {
       algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
-      partial: [], reviewAlbum: "", windowsShortcuts: false, chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
+      partial: [], includeIgnored: false, selectedFindings: [], distinctResult: null, reviewAlbum: "", windowsShortcuts: false, chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
       view: "groups", pairSource: "", preview: false, saved: false, busy: false, searched: false,
       error: "", timer: null, filter: null, revision: 0, disposed: false,
       types: [
@@ -271,9 +286,12 @@ export default {
     canStack() {
       return this.kind !== "photo-in-video" && !this.$config.deny("photos", "update");
     },
+    checkedGroups() {
+      return this.groups.filter(group => this.selectedFindings.includes(group.Version));
+    },
     // options identifies every change that invalidates a preview.
     options() {
-      return JSON.stringify([this.selected, this.minimum, this.searchMinimum,this.searchMaximum,this.stackMode, this.kind, this.order, this.quorum]);
+      return JSON.stringify([this.selected, this.minimum, this.searchMinimum,this.searchMaximum,this.stackMode, this.kind, this.order, this.quorum, this.includeIgnored]);
     },
   },
   watch: {
@@ -296,6 +314,7 @@ export default {
       this.saved = false;
       this.busy = false;
       this.groups = [];
+      this.selectedFindings = [];
       this.preview = false;
       this.searched = false;
       this.total = 0;
@@ -321,6 +340,16 @@ export default {
     clearInterval(this.timer);
   },
   methods: {
+    checkGroup(group, checked) {
+      this.selectedFindings = checked ? [...this.selectedFindings, group.Version] : this.selectedFindings.filter(version => version !== group.Version);
+    },
+    checkAllGroups(checked) {
+      this.selectedFindings = checked ? this.groups.map(group => group.Version) : [];
+    },
+    async finishBatch() {
+      this.selectedFindings = [];
+      await this.refresh(this.preview, true);
+    },
     async showComparison(index) {
       await this.$nextTick();
       const item = this.groups[index];
@@ -342,11 +371,24 @@ export default {
       return this.showComparison(direction > 0 ? 0 : this.groups.length - 1);
     },
     async finishComparison(group, index, result) {
-      this.reviewAlbum = result.AlbumUID || "";
+      const current = group.Center.UID;
+      const successors = this.groups.slice(index + 1).map(item => item.Center.UID);
+      if (result.AlbumUID) {
+        this.reviewAlbum = result.AlbumUID;
+      }
+      this.distinctResult = result.DistinctCount ? result : null;
       await this.refresh(this.preview, true);
-      const current = this.groups.findIndex(item => item.Center.UID === group.Center.UID && item.Version === group.Version);
-      if (!this.reviewAlbum) {
-        this.showComparison(current < 0 ? index : current + 1);
+      const next = nextFindingIndex(this.groups.map(item => item.Center.UID), current, successors, index);
+      if (next < this.groups.length) {
+        return this.showComparison(next);
+      }
+      if (this.page * this.count < this.total) {
+        return this.moveComparison(this.groups.length - 1, 1);
+      }
+      const lastPage = Math.max(1, Math.ceil(this.total / this.count));
+      if (this.page > lastPage) {
+        this.page = lastPage;
+        await this.refresh(this.preview, true);
       }
     },
     setRange(id, range) {
@@ -508,6 +550,7 @@ export default {
           this.saved = true;
           this.preview = false;
           this.groups = data.Groups;
+          this.selectedFindings = [];
           this.pending = [];
           this.partial = [];
           this.total = data.Total;
@@ -533,7 +576,7 @@ export default {
       const filter = {
         Minimum: Object.fromEntries(this.selected.map(id => [id, this.threshold(id)])),
         Maximum: Object.fromEntries(this.selected.map(id => [id,id === "sha1" ? 100 : this.searchMaximum[id] ?? 100])),
-        Stack: this.stackMode, Quorum: preview ? this.quorum : 1,
+        Stack: this.stackMode, IncludeIgnored: this.includeIgnored, Quorum: preview ? this.quorum : 1,
         Kind: this.kind === "photo-in-video" ? "all" : this.kind,
         Order: this.order,
         Offset: (this.page - 1) * this.count,
@@ -550,6 +593,7 @@ export default {
           this.pending = data.Pending;
           this.partial = data.Partial || [];
           this.groups = data.Groups;
+          this.selectedFindings = [];
           this.total = data.Total;
           this.searched = true;
         }

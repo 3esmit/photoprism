@@ -308,6 +308,12 @@ var DialectMySQL = Migrations{
 		ID:         "20261210-000002",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_review_decisions (\n  owner VARCHAR(42) NOT NULL,\n  left_uid VARCHAR(80) NOT NULL,\n  right_uid VARCHAR(80) NOT NULL,\n  album_uid VARCHAR(42) NOT NULL DEFAULT '',\n  PRIMARY KEY (owner, left_uid, right_uid)\n);"},
+		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_review_decisions (\r\n  owner VARCHAR(42) NOT NULL,\r\n  left_uid VARCHAR(80) NOT NULL,\r\n  right_uid VARCHAR(80) NOT NULL,\r\n  album_uid VARCHAR(42) NOT NULL DEFAULT '',\r\n  PRIMARY KEY (owner, left_uid, right_uid)\r\n);"},
+	},
+	{
+		ID:         "20261210-000003",
+		Dialect:    "mysql",
+		Stage:      "main",
+		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_distinct_pairs (\n  left_uid VARCHAR(42) NOT NULL,\n  right_uid VARCHAR(42) NOT NULL,\n  reviewed_by VARCHAR(42) NOT NULL,\n  PRIMARY KEY (left_uid, right_uid)\n);"},
 	},
 }

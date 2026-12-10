@@ -23,6 +23,7 @@ type Filter struct {
 	Quorum           int
 	Kind, Order      string
 	Offset, Count    int
+	IncludeIgnored   bool
 }
 
 // Validate checks the scope and pagination of a similarity request.
@@ -143,13 +144,17 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 			items[i.UID] = i
 		}
 	}
-	excluded, err := reviewDecisions(db, session)
+	excluded, err := reviewDecisions(db, session, filter.IncludeIgnored)
+	if err != nil {
+		return result, err
+	}
+	distinct, err := loadDistinctPhotos(db)
 	if err != nil {
 		return result, err
 	}
 	votes := map[pair]map[string]Evidence{}
 	add := func(a, b Item, e Evidence) {
-		if excluded[findingPairKey(a, b)] || !acceptStack(filter.Stack, sameStack(a, b, centers)) || e.Score > filter.upper(e.Algorithm) {
+		if excluded[findingPairKey(a, b)] || distinct.separates(a, b) || !acceptStack(filter.Stack, sameStack(a, b, centers)) || e.Score > filter.upper(e.Algorithm) {
 			return
 		}
 		if a.UID == b.UID {
@@ -255,7 +260,7 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 	}
 	sort.Strings(result.Pending)
 	sort.Strings(result.Partial)
-	grouped := rank(items, votes, filter)
+	grouped := rank(items, votes, filter, distinct)
 	for i := range grouped {
 		g := &grouped[i]
 		if g.Center.LibraryUID != "" {
@@ -317,7 +322,7 @@ func better(a, b Member) bool {
 }
 
 // rank resolves overlapping stars deterministically before applying the display sort.
-func rank(items map[string]Item, votes map[pair]map[string]Evidence, f Filter) []Group {
+func rank(items map[string]Item, votes map[pair]map[string]Evidence, f Filter, distinct distinctPhotos) []Group {
 	neighbors := map[string][]Member{}
 	for p, m := range votes {
 		if len(m) < f.Quorum {
@@ -364,7 +369,9 @@ func rank(items map[string]Item, votes map[pair]map[string]Evidence, f Filter) [
 		}
 		kept := g.Members[:0]
 		for _, m := range g.Members {
-			if !claimed[m.UID] {
+			if !claimed[m.UID] && (len(distinct[photoIdentity(m.Item)]) == 0 || !slices.ContainsFunc(kept, func(previous Member) bool {
+				return distinct.separates(previous.Item, m.Item)
+			})) {
 				kept = append(kept, m)
 			}
 		}

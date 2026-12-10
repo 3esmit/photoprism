@@ -69,7 +69,7 @@ func inputRevision(key, path, visual string) string {
 }
 
 func photoPreviewRevision(key string, st os.FileInfo) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(key + fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size()))))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key+fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size()))))
 }
 
 type hashRow struct {
@@ -181,7 +181,11 @@ func searchPairs(ctx context.Context, db *gorm.DB, conf *config.Config, session 
 	if err != nil {
 		return result, err
 	}
-	c := hashCatalog{stack: q.Stack, maximum: q.Maximum, centers: centers}
+	distinct, err := loadDistinctPhotos(db)
+	if err != nil {
+		return result, err
+	}
+	c := hashCatalog{stack: q.Stack, maximum: q.Maximum, centers: centers, distinct: distinct}
 	digest := sha256.New()
 	fresh := make([]entity.SimilarityPrint, 0)
 	found := false

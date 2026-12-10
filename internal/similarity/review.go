@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	reviewStack    = "stack"
-	reviewSequence = "sequence"
-	reviewIgnore   = "ignore"
+	reviewStack           = "stack"
+	reviewSequence        = "sequence"
+	reviewIgnore          = "ignore"
+	reviewDistinct        = "distinct"
+	reviewPartitionAction = "partition"
 )
 
 type ReviewRequest struct {
@@ -31,14 +33,17 @@ type ReviewRequest struct {
 	Version          string
 	Confirmations    int
 	Selected         []string
+	Parts            []ReviewPart
 	Action, Revision string
 }
 
 type ReviewResult struct {
-	Eligible, Selected        []string
-	Default, Reason, Revision string
-	CanStack, CanSequence     bool
-	AlbumUID                  string
+	Eligible, Selected                               []string
+	Default, Reason, Revision                        string
+	CanStack, CanSequence, CanDistinct, CanPartition bool
+	PartitionEligible                                []string
+	StackCount, DistinctCount                        int
+	AlbumUID                                         string
 }
 
 func reviewOwner(s *entity.Session) string {
@@ -59,9 +64,13 @@ func findingPairKey(a, b Item) pair {
 	return pair{left, right}
 }
 
-func reviewDecisions(db *gorm.DB, s *entity.Session) (map[pair]bool, error) {
+func reviewDecisions(db *gorm.DB, s *entity.Session, includeIgnored bool) (map[pair]bool, error) {
 	var rows []entity.SimilarityReviewDecision
-	err := db.Where("owner = ?", reviewOwner(s)).Find(&rows).Error
+	query := db.Where("owner = ?", reviewOwner(s))
+	if includeIgnored {
+		query = query.Where("album_uid <> ''")
+	}
+	err := query.Find(&rows).Error
 	result := make(map[pair]bool, len(rows))
 	for _, row := range rows {
 		result[pair{row.LeftUID, row.RightUID}] = true
@@ -179,6 +188,15 @@ func membersForReview(g Group, confirmations int) reviewFinding {
 	return result
 }
 
+func reviewFindingForPhotoPair(p PhotoPair, centers map[string]string) reviewFinding {
+	finding := reviewFinding{version: p.Version, edges: []pair{findingPairKey(p.Left, p.Right)}, centers: centers,
+		perceptual: slices.ContainsFunc(p.Votes, enoughPerceptualSimilarity)}
+	if !p.Stacked {
+		finding.items = []Item{p.Left, p.Right}
+	}
+	return finding
+}
+
 func ReviewFinding(ctx context.Context, conf *config.Config, session *entity.Session, request ReviewRequest, allowAlbum bool) (result ReviewResult, album *entity.Album, err error) {
 	run := func(tx *gorm.DB, finding reviewFinding) error {
 		result, album, err = applyFinding(tx, session, request, finding, allowAlbum)
@@ -186,11 +204,7 @@ func ReviewFinding(ctx context.Context, conf *config.Config, session *entity.Ses
 	}
 	if request.Pair != nil && request.Filter == nil {
 		err = withPhotoPair(ctx, conf, session, *request.Pair, func(tx *gorm.DB, p PhotoPair, centers map[string]string) error {
-			f := reviewFinding{version: p.Version, edges: []pair{findingPairKey(p.Left, p.Right)}, centers: centers, perceptual: slices.ContainsFunc(p.Votes, enoughPerceptualSimilarity)}
-			if !p.Stacked {
-				f.items = []Item{p.Left, p.Right}
-			}
-			return run(tx, f)
+			return run(tx, reviewFindingForPhotoPair(p, centers))
 		})
 		return
 	}
@@ -220,6 +234,17 @@ func ReviewFinding(ctx context.Context, conf *config.Config, session *entity.Ses
 }
 
 func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, finding reviewFinding, allowAlbum bool) (result ReviewResult, album *entity.Album, err error) {
+	if request.Parts != nil {
+		result, err = reviewPartition(tx, session, request, finding)
+		return result, nil, err
+	}
+	result.PartitionEligible = make([]string, 0, len(finding.items))
+	for _, item := range finding.items {
+		if item.Kind == "photo" {
+			result.PartitionEligible = append(result.PartitionEligible, item.UID)
+		}
+	}
+	result.CanPartition = len(result.PartitionEligible) >= 3
 	result.Eligible = make([]string, 0, len(finding.items))
 	result.Selected = make([]string, 0, len(finding.items))
 	wanted := make(map[string]bool, len(request.Selected))
@@ -240,24 +265,11 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 		return result, nil, errors.New("the selection has changed")
 	}
 
-	var captures []reviewCapture
-	if len(ids) > 0 {
-		query := sourceQuery(tx).Where("files.file_uid IN ?", ids)
-		if session != nil {
-			query = search.ScopeVisiblePhotos(query, session)
-		}
-		query = query.Select("files.file_uid, files.photo_uid, files.file_hash, files.file_width, files.file_height, files.file_orientation, files.file_codec, files.file_color_profile, photos.taken_at, photos.taken_at_local, photos.taken_src, photos.camera_id, photos.camera_serial, photos.lens_id, photos.photo_f_number, photos.photo_focal_length, photos.photo_iso").
-			Order("photos.taken_at, files.file_uid")
-		if request.Action != "" {
-			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		if err = query.Scan(&captures).Error; err != nil {
-			return result, nil, err
-		}
-		if len(captures) != len(ids) {
-			return result, nil, errors.New("one or more files are no longer available")
-		}
+	captures, err := loadReviewCaptures(tx, session, ids, request.Action != "")
+	if err != nil {
+		return result, nil, err
 	}
+	result.CanDistinct = canMarkDistinct(items, finding.centers)
 	_, compatible := reviewStackRoot(items, finding.centers)
 	result.CanStack = len(items) >= 2 && compatible
 	perceptual := finding.perceptual && !slices.ContainsFunc(items, func(item Item) bool {
@@ -276,7 +288,7 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 	default:
 		result.Default, result.Reason = reviewIgnore, "selection_unavailable"
 	}
-	raw, _ := json.Marshal([]any{finding.version, result.Selected, captures, result.Default, result.Reason, result.CanStack, result.CanSequence})
+	raw, _ := json.Marshal([]any{finding.version, result.Selected, captures, result.Default, result.Reason, result.CanStack, result.CanSequence, result.CanDistinct})
 	result.Revision = fmt.Sprintf("%x", sha256.Sum256(raw))
 	if request.Action == "" {
 		return result, nil, nil
@@ -294,11 +306,23 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 			return result, nil, errors.New("stack unavailable")
 		}
 		err = saveReviewedStack(tx, session, items, "", finding.centers)
+	case reviewDistinct:
+		if !result.CanDistinct {
+			return result, nil, errors.New("select separate photos with different content")
+		}
+		edges := distinctEdges(items)
+		err = markDistinctPhotos(tx, session, edges)
+		if err == nil {
+			result.DistinctCount = len(edges)
+		}
 	case reviewIgnore:
 		err = saveReviewDecisions(tx, session, finding.edges, "")
 	case reviewSequence:
 		if !result.CanSequence {
 			return result, nil, errors.New("sequence unavailable")
+		}
+		if err := checkDistinctCombination(tx, reviewPhotoUIDs(items), ""); err != nil {
+			return result, nil, err
 		}
 		album, err = createReviewSequence(tx, session, captures, items)
 		if err == nil {
@@ -308,6 +332,28 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 		err = errors.New("invalid review action")
 	}
 	return
+}
+
+func loadReviewCaptures(tx *gorm.DB, session *entity.Session, ids []string, lock bool) ([]reviewCapture, error) {
+	var captures []reviewCapture
+	if len(ids) > 0 {
+		query := sourceQuery(tx).Where("files.file_uid IN ?", ids)
+		if session != nil {
+			query = search.ScopeVisiblePhotos(query, session)
+		}
+		query = query.Select("files.file_uid, files.photo_uid, files.file_hash, files.file_width, files.file_height, files.file_orientation, files.file_codec, files.file_color_profile, photos.taken_at, photos.taken_at_local, photos.taken_src, photos.camera_id, photos.camera_serial, photos.lens_id, photos.photo_f_number, photos.photo_focal_length, photos.photo_iso").
+			Order("photos.taken_at, files.file_uid")
+		if lock {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := query.Scan(&captures).Error; err != nil {
+			return nil, err
+		}
+		if len(captures) != len(ids) {
+			return nil, errors.New("one or more files are no longer available")
+		}
+	}
+	return captures, nil
 }
 
 func createReviewSequence(tx *gorm.DB, session *entity.Session, captures []reviewCapture, items []Item) (*entity.Album, error) {

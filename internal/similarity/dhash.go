@@ -9,14 +9,15 @@ import (
 // Each range of file codes belongs to one visible photo. Both photos and files
 // are ordered by UID, so ties and pagination do not depend on SQL query plans.
 type hashCatalog struct {
-	stack   string
-	maximum *float64
-	centers map[string]string
-	codes   []uint64
-	files   []Item
-	starts  []int // sentinel at the end
-	owners  []int
-	blocks  [4]map[uint16][]int
+	stack    string
+	maximum  *float64
+	centers  map[string]string
+	distinct distinctPhotos
+	codes    []uint64
+	files    []Item
+	starts   []int // sentinel at the end
+	owners   []int
+	blocks   [4]map[uint16][]int
 }
 
 func (c *hashCatalog) indexBlocks() {
@@ -151,7 +152,7 @@ func (c *hashCatalog) page(ctx context.Context, minimum float64, source, count i
 				continue
 			}
 			distance, left, right := c.bestDistance(a, b, j)
-			if distance > radius || scoreFor(distance) > c.upper() {
+			if distance > radius || scoreFor(distance) > c.upper() || c.distinct.separates(c.files[left], c.files[right]) {
 				continue
 			}
 			if len(result) == count {
