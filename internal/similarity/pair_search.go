@@ -36,6 +36,7 @@ type PairQuery struct {
 	Maximum         *float64
 	Stack           string
 	target          string
+	consume         func(*hashCatalog, int) error
 	FileUID, Cursor string
 	Count           int
 }
@@ -280,6 +281,9 @@ func searchPairs(ctx context.Context, db *gorm.DB, conf *config.Config, session 
 			c.blocks = blockCache.blocks
 		}
 		blockCache.Unlock()
+	}
+	if q.consume != nil {
+		return result, q.consume(&c, sourceIndex)
 	}
 	var more bool
 	if !native {

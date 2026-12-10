@@ -3,8 +3,21 @@ import Groups from "page/library/similarity.vue";
 import Range from "page/library/score-range.vue";
 import Compare from "page/library/similarity-compare.vue";
 import Pairs from "page/library/dhash-pairs.vue";
+import api from "common/api";
 
 describe("Similarity review", () => {
+  it("submits the complete group search and the displayed quorum", async () => {
+    const filter={Minimum:{sha1:100},Maximum:{sha1:100},Offset:25,Count:25,Quorum:1};
+    const post=vi.spyOn(api,"post").mockResolvedValueOnce({data:{Groups:40,Added:80,Skipped:0}});
+    const vm={busy:false,filter,quorum:2,preview:false,refresh:vi.fn(),failure:vi.fn()};
+    await Groups.methods.stackAll.call(vm);
+    expect(post).toHaveBeenCalledWith("similarity/stacks/all",{Filter:filter,Confirmations:2});
+    expect(vm.bulkResult.Groups).toBe(40);
+    post.mockRestore();
+  });
+  it("keeps SHA-1 fixed at 100 percent", () => {
+    expect(Groups.methods.threshold.call({searchMinimum:{sha1:45},minimum:{sha1:60}},"sha1")).toBe(100);
+  });
   it("formats PhotoPrism locale codes with underscores", () => {
     const old = document.documentElement.lang;
     try {

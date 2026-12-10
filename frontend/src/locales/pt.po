@@ -6297,3 +6297,27 @@ msgstr "As cópias idênticas já são representadas por um único item da bibli
 
 msgid "Photo-in-video matches are for review only."
 msgstr "Correspondências entre foto e vídeo são apenas para revisão."
+
+msgid "Stack all"
+msgstr "Empilhar tudo"
+
+msgid "Stacks changed"
+msgstr "Pilhas alteradas"
+
+msgid "Files added"
+msgstr "Arquivos adicionados"
+
+msgid "Skipped"
+msgstr "Ignorados"
+
+msgid "Stack eligible results from every page using the current filters and confirmation count?"
+msgstr "Empilhar os resultados elegíveis de todas as páginas usando os filtros e o número de confirmações atuais?"
+
+msgid "Stack eligible results from every page using the current filters?"
+msgstr "Empilhar os resultados elegíveis de todas as páginas usando os filtros atuais?"
+
+msgid "The search has partial coverage. Only results found so far will be considered."
+msgstr "A cobertura da busca é parcial. Serão considerados os resultados encontrados até agora."
+
+msgid "Matches that would join different stacks or overlapping groups are skipped."
+msgstr "Correspondências que juntariam pilhas diferentes ou grupos sobrepostos serão ignoradas."

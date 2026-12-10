@@ -103,6 +103,11 @@ type pair struct{ left, right string }
 
 // Groups ranks direct evidence after applying visibility and current content hashes.
 func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error) {
+	return groups(db, session, filter, false)
+}
+
+func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Result, error) {
+	filter = filter.exactSHA1()
 	result := Result{Groups: []Group{}, Pending: []string{}}
 	if err := filter.Validate(); err != nil {
 		return result, err
@@ -267,6 +272,10 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 		}
 	}
 	result.Total = len(grouped)
+	if all {
+		result.Groups = grouped
+		return result, nil
+	}
 	count := filter.Count
 	if count == 0 {
 		count = 100

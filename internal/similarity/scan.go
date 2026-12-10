@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -102,7 +103,26 @@ func scanCatalog() []Algorithm {
 			audio = append(audio, Algorithm{a.ID + "-audio", "audio", a.Minimum})
 		}
 	}
-	return append(append(append(photos, videos...), audio...), frames...)
+	// Prioritize indexed fixed-size comparisons and inexpensive extractors.
+	// The ordering is an estimate; actual cost depends on the library and threshold.
+	order := func(items []Algorithm, names []string) {
+		rank := make(map[string]int, len(names))
+		for i, name := range names {
+			rank[name] = i
+		}
+		position := func(id string) int {
+			if n, ok := rank[id]; ok {
+				return n
+			}
+			return len(names)
+		}
+		sort.SliceStable(items, func(i, j int) bool { return position(items[i].ID) < position(items[j].ID) })
+	}
+	order(photos, []string{"sha1", "ahash", "dhash", "dhash-v", "cv-average", "blockmean-0", "blockmean-1", "phash-simple", "cv-phash", "phash", "blockhash", "colorhash", "lib-dct", "lib-mh", "whash", "pdq", "marr-hildreth", "radial-variance", "color-moment", "crop", "radon", "tlsh", "ssdeep", "lzjd", "sdhash", "simhash", "minhash", "phash-text"})
+	order(audio, []string{"tlsh-audio", "lzjd-audio", "ssdeep-audio", "chromaprint", "audfprint", "bark", "sdhash-audio", "simhash-audio", "minhash-audio", "phash-text-audio"})
+	order(videos, []string{"tlsh-video", "lzjd-video", "ssdeep-video", "videohash", "phash-video", "mpeg7", "vpdq", "sdhash-video", "tmk", "simhash-video", "minhash-video", "phash-text-video"})
+	order(frames, []string{"ahash-photo-in-video", "dhash-photo-in-video", "dhash-v-photo-in-video", "cv-average-photo-in-video", "blockmean-0-photo-in-video", "blockmean-1-photo-in-video", "phash-simple-photo-in-video", "cv-phash-photo-in-video", "phash-photo-in-video", "blockhash-photo-in-video", "colorhash-photo-in-video", "lib-dct-photo-in-video", "lib-mh-photo-in-video", "whash-photo-in-video", "pdq-photo-in-video", "marr-hildreth-photo-in-video", "radial-variance-photo-in-video", "color-moment-photo-in-video", "crop-photo-in-video", "radon-photo-in-video"})
+	return append(append(append(photos, audio...), videos...), frames...)
 }
 
 // extractor identifies the shared fingerprint cache for variants of a scan.
@@ -198,6 +218,9 @@ func Cancel(id string) {
 
 // Start publishes a scan only after all of its matching results are ready.
 func Start(conf *config.Config, id string, minimum float64, incremental bool) error {
+	if id == "sha1" {
+		minimum = 100
+	}
 	alg, ok := Find(id)
 	if !ok || math.IsNaN(minimum) || minimum < 0 || minimum > 100 {
 		return errors.New("invalid scan settings")

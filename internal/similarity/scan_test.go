@@ -20,6 +20,23 @@ import (
 
 func TestScanScopes(t *testing.T) {
 	require.Len(t, Catalog, 70)
+	seen := map[string]bool{}
+	stage := 0
+	for _, algorithm := range Catalog {
+		require.False(t, seen[algorithm.ID], algorithm.ID)
+		seen[algorithm.ID] = true
+		next := 0
+		switch algorithm.Kind {
+		case "audio":
+			next = 1
+		case "video":
+			next = 2
+		case "photo-in-video":
+			next = 3
+		}
+		require.GreaterOrEqual(t, next, stage, algorithm.ID)
+		stage = next
+	}
 	photo, ok := Find("ahash")
 	require.True(t, ok)
 	require.True(t, photo.accepts("photo", "photo"))
@@ -104,8 +121,11 @@ func TestScanLifecycle(t *testing.T) {
 	Cancel("lzjd-audio")
 	<-slots
 	require.Eventually(t, func() bool { return Progress()["lzjd-audio"].State == "cancelled" }, 3*time.Second, 10*time.Millisecond)
-	require.NoError(t, Start(conf, "sha1", 100, true))
+	require.NoError(t, Start(conf, "sha1", 50, true))
 	require.Eventually(t, func() bool { return Progress()["sha1"].State == "complete" }, 3*time.Second, 10*time.Millisecond)
+	var exact entity.SimilarityScan
+	require.NoError(t, db.First(&exact, "algorithm = ?", "sha1").Error)
+	require.Equal(t, float64(100), exact.Minimum)
 	RunIncremental(context.Background(), conf)
 }
 

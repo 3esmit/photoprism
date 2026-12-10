@@ -33,6 +33,25 @@ func (f Filter) upper(id string) float64 {
 	return 100
 }
 
+// exactSHA1 retains compatibility with older clients that sent a percentage.
+func (f Filter) exactSHA1() Filter {
+	if _, ok := f.Minimum["sha1"]; ok {
+		minimum := make(map[string]float64, len(f.Minimum))
+		for id, value := range f.Minimum {
+			minimum[id] = value
+		}
+		minimum["sha1"] = 100
+		f.Minimum = minimum
+		maximum := make(map[string]float64, len(f.Maximum)+1)
+		for id, value := range f.Maximum {
+			maximum[id] = value
+		}
+		maximum["sha1"] = 100
+		f.Maximum = maximum
+	}
+	return f
+}
+
 func saveStack(tx *gorm.DB, members []string, center string) error {
 	for _, uid := range members {
 		var old entity.SimilarityStackMember

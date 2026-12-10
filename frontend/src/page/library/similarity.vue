@@ -42,7 +42,7 @@
                       <v-checkbox v-model="selected" :value="a.ID" :label="algorithmTitle(a.ID)" :disabled="!searchAlgorithmIds.has(a.ID)" hide-details />
                     </div>
                   </td>
-                  <td><v-number-input v-model="minimum[a.ID]" :disabled="a.ID === 'sha1'" :min="0" :max="100" :precision="1" control-variant="hidden" suffix="%" hide-details /></td>
+                  <td><span v-if="a.ID === 'sha1'">100%</span><v-number-input v-else v-model="minimum[a.ID]" :min="0" :max="100" :precision="1" control-variant="hidden" suffix="%" hide-details /></td>
                   <td><v-checkbox v-if="a.ID !== 'sha1'" v-model="incremental[a.ID]" :aria-label="$gettext('Incremental')" hide-details /></td>
                   <td>
                     <v-btn v-if="jobs[a.ID]?.State === 'running'" size="small" @click="cancel(a.ID)">{{ $gettext("Cancel") }} {{ jobs[a.ID].Processed }}/{{ jobs[a.ID].Total }}</v-btn>
@@ -79,7 +79,8 @@
       <v-col cols="12" sm="6" lg="3"><v-number-input v-model="quorum" :min="1" :max="Math.max(1, selected.length)" :label="$gettext('Confirmations to Stack')" hide-details /></v-col>
       <v-col cols="12" sm="4"><stack-filter v-model="stackMode" /></v-col>
       <v-col v-for="id in selected" :key="id" cols="12" md="6" lg="4">
-        <score-range :label="algorithmTitle(id)" :model-value="[threshold(id), searchMaximum[id] ?? 100]"
+        <div v-if="id === 'sha1'" class="pa-2">SHA-1 · 100%</div>
+        <score-range v-else :label="algorithmTitle(id)" :model-value="[threshold(id), searchMaximum[id] ?? 100]"
           @update:model-value="setRange(id,$event)" />
       </v-col>
       <v-col class="d-flex align-center ga-2 flex-wrap">
@@ -95,6 +96,10 @@
       <v-btn size="small" @click="runPending">{{ $gettext("Run Scans") }}</v-btn>
     </v-alert>
     <v-progress-linear v-if="busy" indeterminate />
+    <v-alert v-if="bulkResult" type="success" density="compact" closable class="mt-4">
+      {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
+    </v-alert>
+    <v-btn v-if="searched && !saved && canStack && total > 0" class="mt-4" :disabled="busy || stackMode === 'stacked'" color="primary" @click="bulkDialog = true">{{ $gettext("Stack all") }}</v-btn>
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     <v-btn v-if="preview && stackable.length && !pending.length && !partial.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
@@ -143,6 +148,16 @@
     </v-card>
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     </template>
+    <v-dialog v-model="bulkDialog" :persistent="false" max-width="600">
+      <v-card :title="$gettext('Stack all')">
+        <v-card-text>
+          {{ $gettext("Stack eligible results from every page using the current filters and confirmation count?") }}
+          <p class="mt-3">{{ $gettext("Matches that would join different stacks or overlapping groups are skipped.") }}</p>
+          <p v-if="pending.length || partial.length" class="mt-3">{{ $gettext("The search has partial coverage. Only results found so far will be considered.") }}</p>
+        </v-card-text>
+        <v-card-actions><v-btn @click="bulkDialog=false">{{ $gettext("Cancel") }}</v-btn><v-btn :disabled="busy" color="primary" @click="stackAll">{{ $gettext("Stack all") }}</v-btn></v-card-actions>
+      </v-card>
+    </v-dialog>
     <v-dialog :persistent="false" :model-value="!!chosenGroup" max-width="600" @update:model-value="chosenGroup=null">
       <v-card v-if="chosenGroup" :title="$gettext('Stack selected files')">
         <v-card-text>
@@ -172,7 +187,7 @@ export default {
       algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
-      partial: [], chosenGroup:null, chosenDefault:"",
+      partial: [], chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
       view: "groups", pairSource: "", preview: false, saved: false, busy: false, searched: false,
       error: "", timer: null, filter: null, revision: 0, disposed: false,
       types: [
@@ -266,7 +281,7 @@ export default {
     // options discards the previous filter and any outstanding response.
     options() {
       this.revision++;
-      this.page = 1; this.chosenGroup=null;
+      this.page = 1; this.chosenGroup=null; this.bulkDialog=false; this.bulkResult=null;
       this.saved = false;
       this.busy = false;
       this.groups = [];
@@ -297,6 +312,23 @@ export default {
   methods: {
     setRange(id, range) {
       [this.searchMinimum[id], this.searchMaximum[id]] = range;
+    },
+    async stackAll() {
+      if (this.busy || !this.filter) {
+        return;
+      }
+      this.bulkDialog=false;
+      this.busy=true;
+      this.error="";
+      try {
+        const { data } = await api.post("similarity/stacks/all", { Filter:this.filter, Confirmations:this.quorum });
+        await this.refresh(this.preview);
+        this.bulkResult=data;
+      } catch (err) {
+        this.failure(err);
+      } finally {
+        this.busy=false;
+      }
     },
     stackReason(group) {
       if (group.Members.every(m => m.Copy)) {
@@ -334,7 +366,7 @@ export default {
       }
     },
     threshold(id) {
-      return this.searchMinimum[id] ?? this.minimum[id];
+      return id === "sha1" ? 100 : this.searchMinimum[id] ?? this.minimum[id];
     },
     fileDetails(item) {
       const details = [];
@@ -460,7 +492,7 @@ export default {
       const revision = ++this.revision;
       const filter = {
         Minimum: Object.fromEntries(this.selected.map(id => [id, this.threshold(id)])),
-        Maximum: Object.fromEntries(this.selected.map(id => [id,this.searchMaximum[id] ?? 100])),
+        Maximum: Object.fromEntries(this.selected.map(id => [id,id === "sha1" ? 100 : this.searchMaximum[id] ?? 100])),
         Stack: this.stackMode, Quorum: preview ? this.quorum : 1,
         Kind: this.kind === "photo-in-video" ? "all" : this.kind,
         Order: this.order,

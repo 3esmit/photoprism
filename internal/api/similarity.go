@@ -32,9 +32,52 @@ func Similarity(router *gin.RouterGroup) {
 	group.POST("/comparison/frames", SimilarityFramePage)
 	group.GET("/comparison/frame/:uid/:hash/:sample", SimilarityFrameImage)
 	group.POST("/pairs/dhash/stack", StackDHashPair)
+	group.POST("/pairs/dhash/stack-all", StackAllDHashPairs)
+	group.POST("/stacks/all", StackAllSimilarityGroups)
 	group.GET("/stacks", ListSimilarityStacks)
 	group.POST("/stacks", ApplySimilarityStacks)
 	group.DELETE("/stacks/:uid", UndoSimilarityStack)
+}
+
+func StackAllSimilarityGroups(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionUpdate)
+	if s.Abort(c) {
+		return
+	}
+	var req struct {
+		Filter        similarity.Filter
+		Confirmations int
+	}
+	LimitRequestBodyBytes(c, MaxMutationRequestBytes)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	res, err := similarity.StackAllGroups(c.Request.Context(), get.Config().Db(), s, req.Filter, req.Confirmations)
+	if err != nil {
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func StackAllDHashPairs(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionUpdate)
+	if s.Abort(c) {
+		return
+	}
+	var q similarity.PairQuery
+	LimitRequestBodyBytes(c, MaxMutationRequestBytes)
+	if err := c.ShouldBindJSON(&q); err != nil {
+		AbortBadRequest(c, err)
+		return
+	}
+	res, err := similarity.StackAllPairs(c.Request.Context(), get.Config(), s, q)
+	if err != nil {
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 type similarityScanRequest struct {
