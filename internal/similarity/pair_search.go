@@ -62,10 +62,14 @@ func fingerprintVersion() string {
 func inputRevision(key, path, visual string) string {
 	if visual != path {
 		if st, e := os.Stat(visual); e == nil {
-			key += fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size())
+			return photoPreviewRevision(key, st)
 		}
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+}
+
+func photoPreviewRevision(key string, st os.FileInfo) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key + fmt.Sprint(st.ModTime().UnixNano(), "/", st.Size()))))
 }
 
 type hashRow struct {

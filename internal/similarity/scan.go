@@ -407,6 +407,9 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 					key += s.PhotoCaption + textRuntime
 				}
 				in.Revision = inputRevision(key, filename, in.Visual)
+				if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "photo-in-video") && fs.FileType(s.FileName) != fs.ImageJpeg {
+					rememberPhotoInput(photoInputKey{originals, s.FileName, s.FileHash}, photoInputPath{filename, in.Visual, time.Now()})
+				}
 				inputs[i] = in
 				return nil
 			})

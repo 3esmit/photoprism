@@ -61,9 +61,15 @@ Ao reduzir o mínimo de uma varredura, por exemplo de 88% para 87%, a busca ampl
 
 A instalação padrão do worker usa `/opt/photoprism/similarity/bin/python`. `PHOTOPRISM_SIMILARITY_PYTHON` seleciona outro interpretador. `PHOTOPRISM_OCR_LANGUAGES` define os idiomas do Tesseract (padrão `por+eng`). `PHOTOPRISM_WHISPER_MODEL` seleciona um modelo local diferente. Com o runtime instalado, execute `PHOTOPRISM_TEST_SIMILARITY=1 /opt/photoprism/similarity/bin/python -m unittest discover -s internal/similarity` na raiz do repositório para testar os extratores com mídia gerada localmente.
 
-## Exact photo pairs with dHash
+## Direct Photo Pair Search
 
-In Library → Duplicates and Similar Media → dHash pairs, choose a minimum and search the visible photos, or select a file to find its neighbors. A pair is two distinct library photos. When photos have multiple files, the result shows the file pair with the smallest Hamming distance. A file search fixes its source file. Zero differing bits means identical perceptual signatures. Use SHA-1 to establish identical file content.
+In Library → Duplicates and Similar Media → Photo Pairs, choose one or more visual algorithms and an inclusive range for each. The initial selection is dHash at 90–100%, with one confirmation. Search the visible library or select a file to keep that version fixed. Each algorithm votes on the same two files. For two photos with several files, the result shows the pair with the most votes, then the highest mean of those votes, then the lowest file identifiers in display order. Each vote includes its percentage, native score and evidence. PDQ also identifies the winning transformation in the scanner’s original comparison direction.
+
+`POST /api/v1/similarity/pairs/photos` accepts `Algorithms`, `Minimum` and `Maximum` maps keyed by algorithm ID, `Quorum`, `Stack`, optional `FileUID`, `Count` (1–250, default 25), and `Cursor`. Use `Next` for the next page under the same filters. The response reports eligible and indexed files, missing signatures, stale or invalid signatures, and previews pending validation per algorithm. A new search includes signatures that have since become valid. An optional `RequestID` lets the client read progress for its session at `GET /api/v1/similarity/pairs/photos/progress/{id}`. Cancelling the HTTP request interrupts the search. Searching uses existing signatures and leaves the extraction queue unchanged.
+
+The sixteen binary comparators use the extractor’s bit width and select between exact lookups, a block index and a direct scan. Crop, radial variance, color moment and Radon use batches with the scanner’s native scores. An inclusive range of 0–0 accepts a measured zero for two valid signatures. Signatures missing from either file contribute zero votes. The SHA-1 byte comparison is available in Groups.
+
+### Legacy dHash API
 
 `POST /api/v1/similarity/pairs/dhash` accepts JSON fields `Minimum` (0 through 100), optional `FileUID`, `Count` (1 through 250, default 25), and `Cursor`. Each page returns both files, the native bit distance, the normalized score, and a `Next` cursor. The threshold is inclusive and a score must be positive. Results use stable logical photo UID order. Every request reapplies visibility and returns current signature coverage. If indexing progresses, a fresh search includes new pairs before the current cursor.
 

@@ -1,0 +1,310 @@
+<template>
+  <v-container fluid class="pa-0">
+    <v-form :disabled="saving" @submit.prevent="search('')">
+      <v-row density="compact">
+        <v-col cols="12" md="4">
+          <v-autocomplete v-model="selected" :items="photoAlgorithms" item-value="ID" item-title="ID"
+            :label="$gettext('Search Algorithms')" multiple chips closable-chips clearable hide-details />
+        </v-col>
+        <v-col cols="12" sm="6" md="2">
+          <v-select v-model="quorum" :items="quorumOptions" :disabled="!selected.length"
+            :label="$gettext('Required Confirmations')" hide-details />
+        </v-col>
+        <v-col cols="12" sm="6" md="3"><stack-filter v-model="stackMode" /></v-col>
+        <v-col cols="12" md="3">
+          <v-text-field v-model.trim="fileUID" :label="$gettext('File UID (optional)')" clearable hide-details />
+        </v-col>
+        <v-col v-for="id in selected" :key="id" cols="12" sm="6" lg="4">
+          <score-range :label="id" :model-value="range(id)" @update:model-value="ranges[id] = $event" />
+        </v-col>
+        <v-col class="d-flex align-center ga-2">
+          <v-btn type="submit" :disabled="!selected.length || busy">{{ $gettext("Search") }}</v-btn>
+          <v-btn v-if="request" @click="cancel">{{ $gettext("Cancel Search") }}</v-btn>
+        </v-col>
+      </v-row>
+    </v-form>
+    <v-alert v-if="error" type="error" density="compact">{{ error }}</v-alert>
+    <div v-if="busy" class="my-3" role="status">
+      <v-progress-linear :indeterminate="!progress?.Total" :model-value="progress?.Total ? progress.Processed * 100 / progress.Total : 0" />
+      <span v-if="progress?.Total" class="text-caption">{{ $gettext("Search Progress") }} · {{ progress.Processed }} / {{ progress.Total }}</span>
+    </div>
+    <v-alert v-if="bulkResult" type="success" density="compact" closable>
+      {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
+    </v-alert>
+    <template v-if="result">
+      <section v-if="result.Coverage" class="my-3" :aria-label="$gettext('Signature Coverage')">
+        <strong>{{ $gettext("Signature Coverage") }}</strong>
+        <div v-for="(coverage, id) in result.Coverage" :key="id" class="text-body-2">
+          {{ id }} · {{ $gettext("Indexed files") }} {{ coverage.Indexed }} / {{ coverage.Eligible }}
+          <span v-if="coverage.Missing"> · {{ $gettext("Missing signatures") }} {{ coverage.Missing }}</span>
+          <span v-if="coverage.Verifying"> · {{ $gettext("Verifying saved preview signatures") }} {{ coverage.Verifying }}</span>
+          <span v-if="coverage.Stale"> · {{ $gettext("Outdated or invalid signatures") }} {{ coverage.Stale }}</span>
+        </div>
+      </section>
+      <p v-if="fileUID && !result.SourceReady">{{ $gettext("The selected file has too few valid signatures for this confirmation count.") }}</p>
+      <p v-else-if="!result.Pairs.length">{{ $gettext("No matching items found.") }}</p>
+      <div class="d-flex align-center ga-2 flex-wrap">
+        <v-btn v-if="result.Pairs.length && canUpdate && stackMode !== 'stacked'" :disabled="busy" color="primary" @click="bulkDialog = true">{{ $gettext("Stack all") }}</v-btn>
+        <v-btn :disabled="!history.length || busy" @click="previous">{{ $gettext("Previous") }}</v-btn>
+        <span>{{ history.length + 1 }}</span>
+        <v-btn :disabled="!result.Next || busy" @click="search(result.Next, 'next')">{{ $gettext("Next") }}</v-btn>
+      </div>
+      <v-card v-for="pair in result.Pairs" :key="pair.Left.FileUID + '/' + pair.Right.FileUID" class="my-3 pa-3" variant="outlined">
+        <strong>{{ $gettext("Confirmations") }} {{ pair.Votes.length }} / {{ selected.length }} · {{ $gettext("Mean Similarity") }} {{ formatScore(pair.Score) }}%</strong>
+        <div v-for="vote in pair.Votes" :key="vote.Algorithm" class="text-body-2">
+          {{ vote.Algorithm }} · {{ formatScore(vote.Score) }}% · {{ $gettext("Raw Score") }} {{ vote.Native }}
+          <span v-if="vote.Detail"> · {{ vote.Detail }}</span>
+        </div>
+        <v-list>
+          <v-list-item v-for="item in [pair.Left, pair.Right]" :key="item.FileUID">
+            <template #prepend><img loading="lazy" class="me-3" width="80" height="64" style="object-fit:contain" :src="$config.contentUri + '/t/' + item.Hash + '/' + $config.previewToken + '/tile_224'" :alt="item.Name" /></template>
+            <a :href="$config.apiUri + '/dl/' + item.Hash + '?t=' + encodeURIComponent($config.downloadToken)" target="_blank" rel="noopener" class="text-wrap">{{ item.Name }}</a>
+            <div>{{ formatSize(item.Size) }} KB · {{ item.Width }} × {{ item.Height }}</div>
+            <v-btn v-if="fileUID !== item.FileUID" :disabled="saving" size="small" variant="text" @click="neighbors(item.FileUID)">{{ $gettext("Find matches for this file") }}</v-btn>
+          </v-list-item>
+        </v-list>
+        <similarity-compare :items="[pair.Left,pair.Right]" />
+        <v-btn v-if="!pair.Stacked && canUpdate" :disabled="busy || pair.StackConflict" @click="selectPair(pair)">{{ $gettext("Stack selected files") }}</v-btn>
+        <span v-if="pair.Stacked">{{ $gettext("Already stacked") }}</span>
+        <span v-if="pair.StackConflict">{{ $gettext("Files belong to different stacks.") }}</span>
+      </v-card>
+    </template>
+    <v-dialog ref="dialog" :model-value="bulkDialog || !!chosen" max-width="600" @update:model-value="closeDialog"
+      @after-enter="afterEnter" @after-leave="afterLeave">
+      <v-card v-if="bulkDialog" :title="$gettext('Stack all')">
+        <v-card-text>
+          {{ $gettext("Stack eligible results from every page using the current filters and confirmation count?") }}
+          <p class="mt-3">{{ $gettext("Matches that would join different stacks or overlapping groups are skipped.") }}</p>
+          <p v-if="partialCoverage" class="mt-3">{{ $gettext("The search has partial coverage. Only results found so far will be considered.") }}</p>
+        </v-card-text>
+        <v-card-actions><v-btn @click="closeDialog">{{ $gettext("Cancel") }}</v-btn><v-btn :disabled="busy" color="primary" @click="stackAll">{{ $gettext("Stack all") }}</v-btn></v-card-actions>
+      </v-card>
+      <v-card v-else-if="chosen" :title="$gettext('Stack selected files')">
+        <v-card-text>
+          <p v-if="chosen.ExtendsStack">{{ $gettext("The existing stack keeps its default.") }}</p>
+          <v-radio-group v-else v-model="preferred" :label="$gettext('Default Photo')">
+            <v-radio v-for="item in [chosen.Left,chosen.Right]" :key="item.FileUID" :value="item.UID" :label="item.Name" />
+          </v-radio-group>
+        </v-card-text>
+        <v-card-actions><v-btn @click="closeDialog">{{ $gettext("Cancel") }}</v-btn><v-btn :disabled="busy" @click="stackPair">{{ $gettext("Stack selected files") }}</v-btn></v-card-actions>
+      </v-card>
+    </v-dialog>
+  </v-container>
+</template>
+<script>
+import ScoreRange from "./score-range.vue";
+import StackFilter from "./stack-filter.vue";
+import SimilarityCompare from "./similarity-compare.vue";
+import api from "common/api";
+
+const endpoint = "similarity/pairs/photos";
+
+// getRandomValues also works for a library served over HTTP on the local network.
+function requestID() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+export default {
+  name: "PhotoPairs",
+  components: { ScoreRange, StackFilter, SimilarityCompare },
+  props: {
+    source: { type: String, default: "" },
+    algorithms: { type: Array, required: true },
+  },
+  data() {
+    return {
+      selected: ["dhash"], ranges: { dhash: [90, 100] }, quorum: 1, stackMode: "all", fileUID: this.source,
+      result: null, applied: null, cursor: "", history: [], error: "", request: null, progress: null, timer: null,
+      chosen: null, preferred: "", bulkDialog: false, bulkResult: null, saving: false, disposed: false,
+    };
+  },
+  computed: {
+    photoAlgorithms() {
+      return this.algorithms.filter(a => a.Kind === "image");
+    },
+    quorumOptions() {
+      return this.selected.map((_, i) => i + 1);
+    },
+    filter() {
+      const Minimum = {}, Maximum = {};
+      for (const id of this.selected) {
+        [Minimum[id], Maximum[id]] = this.range(id);
+      }
+      return { Algorithms: [...this.selected], Minimum, Maximum, Quorum: this.quorum, Stack: this.stackMode, FileUID: this.fileUID || "", Count: 25 };
+    },
+    busy() {
+      return !!this.request || this.saving;
+    },
+    canUpdate() {
+      return !this.$config.deny("photos", "update");
+    },
+    partialCoverage() {
+      return Object.values(this.result?.Coverage || {}).some(c => c.Missing || c.Verifying || c.Stale);
+    },
+  },
+  watch: {
+    selected() {
+      this.quorum = Math.max(1, Math.min(this.quorum, this.selected.length));
+    },
+    filter: "reset",
+  },
+  mounted() {
+    this.search("");
+  },
+  beforeUnmount() {
+    this.disposed = true;
+    this.cancel();
+  },
+  methods: {
+    afterEnter() {
+      this.$view.enter(this);
+    },
+    afterLeave() {
+      this.$view.leave(this);
+    },
+    formatScore(n) {
+      return new Intl.NumberFormat(document.documentElement.lang.replace(/_/g, "-") || undefined, { maximumFractionDigits: 4 }).format(n);
+    },
+    formatSize(n) {
+      return new Intl.NumberFormat(document.documentElement.lang.replace(/_/g, "-") || undefined, { maximumFractionDigits: 1 }).format(n / 1024);
+    },
+    range(id) {
+      return this.ranges[id] || [this.photoAlgorithms.find(a => a.ID === id)?.Minimum ?? 90, 100];
+    },
+    closeDialog() {
+      this.chosen = null;
+      this.bulkDialog = false;
+    },
+    selectPair(pair) {
+      const { Left: a, Right: b } = pair;
+      const pixels = i => i.Width * i.Height;
+      const best = pixels(a) > pixels(b) || pixels(a) === pixels(b) && a.Size >= b.Size ? a : b;
+      this.preferred = best.UID;
+      this.chosen = pair;
+    },
+    stackPair() {
+      const p = this.chosen;
+      if (!p || !this.applied || this.busy) {
+        return;
+      }
+      return this.save("stack", {
+        Filter: this.applied, Version: p.Version, Left: p.Left.FileUID, Right: p.Right.FileUID,
+        LeftHash: p.Left.Hash, RightHash: p.Right.Hash, Preferred: this.preferred,
+      });
+    },
+    stackAll() {
+      if (!this.applied || this.busy) {
+        return;
+      }
+      return this.save("stack-all", this.applied);
+    },
+    async save(action, payload) {
+      this.closeDialog();
+      this.saving = true;
+      this.error = "";
+      try {
+        const { data } = await api.post(endpoint + "/" + action, payload);
+        if (!this.disposed) {
+          await this.search("");
+          this.bulkResult = action === "stack-all" ? data : null;
+        }
+      } catch (err) {
+        if (!this.disposed) {
+          if ([403, 409].includes(err.response?.status)) {
+            this.reset();
+          }
+          this.error = err.response?.data?.error || err.message;
+        }
+      } finally {
+        this.saving = false;
+      }
+    },
+    cancel() {
+      this.request?.abort();
+      this.request = null;
+      clearTimeout(this.timer);
+      this.progress = null;
+    },
+    reset() {
+      this.cancel();
+      this.closeDialog();
+      this.bulkResult = null;
+      this.result = null;
+      this.applied = null;
+      this.history = [];
+      this.cursor = "";
+      this.error = "";
+    },
+    async neighbors(uid) {
+      this.fileUID = uid;
+      await this.$nextTick();
+      await this.search("");
+    },
+    previous() {
+      return this.search(this.history[this.history.length - 1], "previous");
+    },
+    pollProgress(request, id) {
+      // Fast queries finish before the first poll. A slow poll never replaces a later search.
+      this.timer = setTimeout(async () => {
+        try {
+          const response = await api.get(endpoint + "/progress/" + id, {
+            signal: request.signal,
+            validateStatus: status => status === 200 || status === 404,
+          });
+          if (this.request === request && response.status !== 404) {
+            this.progress = response.data;
+          }
+        } catch {
+          // The search response reports authorization and query errors.
+        }
+        if (this.request === request) {
+          this.pollProgress(request, id);
+        }
+      }, 1500);
+    },
+    async search(cursor, move = "") {
+      if (!this.selected.length || this.disposed) {
+        return;
+      }
+      this.cancel();
+      const request = new AbortController();
+      const id = requestID();
+      const filter = this.filter;
+      this.request = request;
+      this.error = "";
+      this.pollProgress(request, id);
+      try {
+        const { data } = await api.post(endpoint, { ...filter, Cursor: cursor, RequestID: id }, { signal: request.signal });
+        if (request.signal.aborted) {
+          return;
+        }
+        if (move === "next") {
+          this.history.push(this.cursor);
+        } else if (move === "previous") {
+          this.history.pop();
+        } else {
+          this.history = [];
+        }
+        this.cursor = cursor;
+        this.applied = filter;
+        this.result = data;
+      } catch (err) {
+        if (!request.signal.aborted) {
+          if ([403, 409].includes(err.response?.status)) {
+            this.reset();
+          }
+          this.error = err.response?.data?.error || err.message;
+        }
+      } finally {
+        if (this.request === request) {
+          this.cancel();
+        }
+      }
+    },
+  },
+};
+</script>

@@ -2,9 +2,9 @@
   <v-container fluid class="pa-4">
     <v-btn-toggle v-model="view" mandatory class="mb-3" density="compact">
       <v-btn value="groups">{{ $gettext("Groups") }}</v-btn>
-      <v-btn value="pairs" @click="pairSource = ''">{{ $gettext("dHash pairs") }}</v-btn>
+      <v-btn value="pairs" @click="pairSource = ''">{{ $gettext("Photo Pairs") }}</v-btn>
     </v-btn-toggle>
-    <p-library-d-hash-pairs v-if="view === 'pairs'" :source="pairSource" />
+    <photo-pairs v-if="view === 'pairs'" :source="pairSource" :algorithms="algorithms" />
     <template v-else>
     <v-expansion-panels class="mb-4">
       <v-expansion-panel :title="$gettext('Scans and Thresholds')">
@@ -143,7 +143,7 @@
         <v-btn v-if="!saved && !group.Stacked && !$config.deny('photos','update')" :disabled="busy || !canStack || !eligibleMembers(group).length" @click="reviewStack(group)">{{ $gettext("Stack selected files") }}</v-btn>
         <v-btn v-if="group.Stacked" :to="{name: 'all', query: { q: 'uid:' + [group.Center, ...group.Members].filter(m => !m.Copy).map(m => m.LibraryUID || m.UID).join('|') }}">{{ $gettext("Open in Library") }}</v-btn>
         <v-btn v-if="group.Stacked && !group.NativeStack && canStack" @click="undo(group.StackUID || group.Center.UID)">{{ $gettext("Unstack") }}</v-btn>
-        <v-btn v-if="group.Center.Kind === 'photo' && group.Center.FileUID" @click="pairSource = group.Center.FileUID; view = 'pairs'">{{ $gettext("Find dHash matches for this file") }}</v-btn>
+        <v-btn v-if="group.Center.Kind === 'photo' && group.Center.FileUID" @click="pairSource = group.Center.FileUID; view = 'pairs'">{{ $gettext("Find matches for this file") }}</v-btn>
       </v-card-text>
     </v-card>
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
@@ -177,11 +177,11 @@ import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
 import api from "common/api";
-import PLibraryDHashPairs from "./dhash-pairs.vue";
+import PhotoPairs from "./photo-pairs.vue";
 
 export default {
   name: "PPageLibrarySimilarity",
-  components: { PLibraryDHashPairs, ScoreRange, StackFilter, SimilarityCompare },
+  components: { PhotoPairs, ScoreRange, StackFilter, SimilarityCompare },
   data() {
     return {
       algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],

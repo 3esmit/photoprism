@@ -6321,3 +6321,24 @@ msgstr "A cobertura da busca é parcial. Serão considerados os resultados encon
 
 msgid "Matches that would join different stacks or overlapping groups are skipped."
 msgstr "Correspondências que juntariam pilhas diferentes ou grupos sobrepostos serão ignoradas."
+
+msgid "Photo Pairs"
+msgstr "Pares de fotos"
+
+msgid "Required Confirmations"
+msgstr "Confirmações necessárias"
+
+msgid "Cancel Search"
+msgstr "Cancelar pesquisa"
+
+msgid "Search Progress"
+msgstr "Progresso da pesquisa"
+
+msgid "Signature Coverage"
+msgstr "Cobertura das assinaturas"
+
+msgid "The selected file has too few valid signatures for this confirmation count."
+msgstr "O ficheiro selecionado ainda não tem assinaturas válidas suficientes para o número de confirmações escolhido."
+
+msgid "Mean Similarity"
+msgstr "Semelhança média"

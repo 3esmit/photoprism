@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import Groups from "page/library/similarity.vue";
 import Range from "page/library/score-range.vue";
 import Compare from "page/library/similarity-compare.vue";
-import Pairs from "page/library/dhash-pairs.vue";
+import Pairs from "page/library/photo-pairs.vue";
 import api from "common/api";
 
 describe("Similarity review", () => {
