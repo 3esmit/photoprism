@@ -14,7 +14,7 @@ var DialectSQLite3 = Migrations{
 		ID:         "20211124-120008",
 		Dialect:    "sqlite3",
 		Stage:      "main",
-		Statements: []string{"DROP INDEX IF EXISTS uix_places_place_label;", "DROP INDEX IF EXISTS uix_places_label;"},
+		Statements: []string{"DROP INDEX IF EXISTS uix_places_place_label;\r\nDROP INDEX IF EXISTS uix_places_label;"},
 	},
 	{
 		ID:         "20220329-040000",
@@ -80,19 +80,19 @@ var DialectSQLite3 = Migrations{
 		ID:         "20221015-100100",
 		Dialect:    "sqlite3",
 		Stage:      "pre",
-		Statements: []string{"ALTER TABLE files_sync RENAME COLUMN account_id TO service_id;", "ALTER TABLE files_share RENAME COLUMN account_id TO service_id;"},
+		Statements: []string{"ALTER TABLE files_sync RENAME COLUMN account_id TO service_id;\r\nALTER TABLE files_share RENAME COLUMN account_id TO service_id;"},
 	},
 	{
 		ID:         "20230309-000001",
 		Dialect:    "sqlite3",
 		Stage:      "main",
-		Statements: []string{"UPDATE auth_users SET auth_provider = 'local' WHERE id = 1;", "UPDATE auth_users SET auth_provider = 'none' WHERE id = -1;", "UPDATE auth_users SET auth_provider = 'token' WHERE id = -2;", "UPDATE auth_users SET auth_provider = 'default' WHERE auth_provider = '' OR auth_provider = 'password' OR auth_provider IS NULL;"},
+		Statements: []string{"UPDATE auth_users SET auth_provider = 'local' WHERE id = 1;\r\nUPDATE auth_users SET auth_provider = 'none' WHERE id = -1;\r\nUPDATE auth_users SET auth_provider = 'token' WHERE id = -2;\r\nUPDATE auth_users SET auth_provider = 'default' WHERE auth_provider = '' OR auth_provider = 'password' OR auth_provider IS NULL;"},
 	},
 	{
 		ID:         "20230313-000001",
 		Dialect:    "sqlite3",
 		Stage:      "main",
-		Statements: []string{"UPDATE auth_users SET user_role = 'contributor' WHERE user_role = 'uploader';", "UPDATE auth_sessions SET auth_provider = 'link' WHERE auth_provider = 'token';"},
+		Statements: []string{"UPDATE auth_users SET user_role = 'contributor' WHERE user_role = 'uploader';\r\nUPDATE auth_sessions SET auth_provider = 'link' WHERE auth_provider = 'token';"},
 	},
 	{
 		ID:         "20240112-000001",
@@ -110,19 +110,19 @@ var DialectSQLite3 = Migrations{
 		ID:         "20241010-000001",
 		Dialect:    "sqlite3",
 		Stage:      "main",
-		Statements: []string{"UPDATE countries SET country_name = 'United States' WHERE country_name = 'USA' AND country_slug = 'usa';", "UPDATE albums SET album_location = 'United States' WHERE album_location = 'USA' AND album_type = 'state';"},
+		Statements: []string{"UPDATE countries SET country_name = 'United States' WHERE country_name = 'USA' AND country_slug = 'usa';\r\nUPDATE albums SET album_location = 'United States' WHERE album_location = 'USA' AND album_type = 'state';"},
 	},
 	{
 		ID:         "20241202-000001",
 		Dialect:    "sqlite3",
 		Stage:      "main",
-		Statements: []string{"UPDATE auth_users_details SET birth_year = -1 WHERE birth_year >= 0 AND birth_year < 1000 OR birth_year < -1 OR birth_year IS NULL;", "UPDATE auth_users_details SET birth_month = -1 WHERE birth_month = 0 OR birth_month < -1 OR birth_month > 12 OR birth_month IS NULL;", "UPDATE auth_users_details SET birth_day = -1 WHERE birth_day = 0 OR birth_day < -1 OR birth_day > 31 OR birth_day IS NULL;", "UPDATE auth_users_details SET user_country = 'zz' WHERE user_country = '' OR user_country IS NULL;"},
+		Statements: []string{"UPDATE auth_users_details SET birth_year = -1 WHERE birth_year >= 0 AND birth_year < 1000 OR birth_year < -1 OR birth_year IS NULL;\r\nUPDATE auth_users_details SET birth_month = -1 WHERE birth_month = 0 OR birth_month < -1 OR birth_month > 12 OR birth_month IS NULL;\r\nUPDATE auth_users_details SET birth_day = -1 WHERE birth_day = 0 OR birth_day < -1 OR birth_day > 31 OR birth_day IS NULL;\r\nUPDATE auth_users_details SET user_country = 'zz' WHERE user_country = '' OR user_country IS NULL;"},
 	},
 	{
 		ID:         "20250117-000001",
 		Dialect:    "sqlite3",
 		Stage:      "pre",
-		Statements: []string{"ALTER TABLE photos RENAME COLUMN photo_description TO photo_caption;", "ALTER TABLE photos RENAME COLUMN description_src TO caption_src;"},
+		Statements: []string{"ALTER TABLE photos RENAME COLUMN photo_description TO photo_caption;\r\nALTER TABLE photos RENAME COLUMN description_src TO caption_src;"},
 	},
 	{
 		ID:         "20250315-000001",
@@ -140,7 +140,7 @@ var DialectSQLite3 = Migrations{
 		ID:         "20251005-000001",
 		Dialect:    "sqlite3",
 		Stage:      "main",
-		Statements: []string{"UPDATE labels SET label_nsfw = 0 WHERE label_nsfw IS NULL;", "UPDATE photos_labels SET nsfw = 0 WHERE nsfw IS NULL;", "UPDATE photos_labels SET topicality = 0 WHERE topicality IS NULL;"},
+		Statements: []string{"UPDATE labels SET label_nsfw = 0 WHERE label_nsfw IS NULL;\r\nUPDATE photos_labels SET nsfw = 0 WHERE nsfw IS NULL;\r\nUPDATE photos_labels SET topicality = 0 WHERE topicality IS NULL;"},
 	},
 	{
 		ID:         "20251007-000001",
@@ -182,6 +182,12 @@ var DialectSQLite3 = Migrations{
 		ID:         "20261209-000001",
 		Dialect:    "sqlite3",
 		Stage:      "main",
-		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_scans (\n    algorithm TEXT PRIMARY KEY,\n    generation TEXT,\n    manifest TEXT,\n    minimum REAL,\n    incremental BOOLEAN\n);", "CREATE TABLE IF NOT EXISTS similarity_prints (\n    algorithm TEXT NOT NULL,\n    file_uid TEXT NOT NULL,\n    revision TEXT,\n    data BLOB,\n    PRIMARY KEY (algorithm, file_uid)\n);", "CREATE TABLE IF NOT EXISTS similarity_matches (\n    generation TEXT NOT NULL,\n    left_uid TEXT NOT NULL,\n    right_uid TEXT NOT NULL,\n    left_hash TEXT,\n    right_hash TEXT,\n    algorithm TEXT,\n    score REAL,\n    native REAL,\n    detail TEXT,\n    PRIMARY KEY (generation, left_uid, right_uid)\n);", "CREATE TABLE IF NOT EXISTS similarity_stack_members (\n    photo_uid TEXT PRIMARY KEY,\n    center_uid TEXT\n);", "CREATE INDEX IF NOT EXISTS idx_similarity_matches_score ON similarity_matches (generation, score);", "CREATE INDEX IF NOT EXISTS idx_similarity_stack_members_center_uid ON similarity_stack_members (center_uid);"},
+		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_scans (\r\n    algorithm TEXT PRIMARY KEY,\r\n    generation TEXT,\r\n    manifest TEXT,\r\n    minimum REAL,\r\n    incremental BOOLEAN\r\n);\r\nCREATE TABLE IF NOT EXISTS similarity_prints (\r\n    algorithm TEXT NOT NULL,\r\n    file_uid TEXT NOT NULL,\r\n    revision TEXT,\r\n    data BLOB,\r\n    PRIMARY KEY (algorithm, file_uid)\r\n);\r\nCREATE TABLE IF NOT EXISTS similarity_matches (\r\n    generation TEXT NOT NULL,\r\n    left_uid TEXT NOT NULL,\r\n    right_uid TEXT NOT NULL,\r\n    left_hash TEXT,\r\n    right_hash TEXT,\r\n    algorithm TEXT,\r\n    score REAL,\r\n    native REAL,\r\n    detail TEXT,\r\n    PRIMARY KEY (generation, left_uid, right_uid)\r\n);\r\nCREATE TABLE IF NOT EXISTS similarity_stack_members (\r\n    photo_uid TEXT PRIMARY KEY,\r\n    center_uid TEXT\r\n);\r\nCREATE INDEX IF NOT EXISTS idx_similarity_matches_score ON similarity_matches (generation, score);\r\nCREATE INDEX IF NOT EXISTS idx_similarity_stack_members_center_uid ON similarity_stack_members (center_uid);"},
+	},
+	{
+		ID:         "20261210-000001",
+		Dialect:    "sqlite3",
+		Stage:      "main",
+		Statements: []string{"ALTER TABLE similarity_matches ADD COLUMN inputs TEXT;"},
 	},
 }

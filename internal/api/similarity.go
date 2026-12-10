@@ -37,8 +37,9 @@ type similarityScanRequest struct {
 }
 
 type similarityStackRequest struct {
-	Filter   similarity.Filter
-	Versions []string
+	Filter    similarity.Filter
+	Versions  []string
+	Preferred map[string]string
 }
 
 type similarityCatalogResponse struct {
@@ -207,7 +208,7 @@ func ApplySimilarityStacks(c *gin.Context) {
 		AbortBadRequest(c, err)
 		return
 	}
-	if err := similarity.Apply(get.Config().Db().WithContext(c.Request.Context()), s, req.Filter, req.Versions); err != nil {
+	if err := similarity.Apply(get.Config().Db().WithContext(c.Request.Context()), s, req.Filter, req.Versions, req.Preferred); err != nil {
 		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}

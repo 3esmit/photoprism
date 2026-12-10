@@ -14,19 +14,19 @@ var DialectMySQL = Migrations{
 		ID:         "20211124-120008",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"DROP INDEX IF EXISTS idx_places_place_label ON places;", "DROP INDEX IF EXISTS uix_places_label ON places;"},
+		Statements: []string{"DROP INDEX IF EXISTS idx_places_place_label ON places;\r\nDROP INDEX IF EXISTS uix_places_label ON places;"},
 	},
 	{
 		ID:         "20220329-030000",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE files MODIFY file_projection VARBINARY(64) NULL;", "ALTER TABLE files MODIFY file_color_profile VARBINARY(64) NULL;"},
+		Statements: []string{"ALTER TABLE files MODIFY file_projection VARBINARY(64) NULL;\r\nALTER TABLE files MODIFY file_color_profile VARBINARY(64) NULL;"},
 	},
 	{
 		ID:         "20220329-040000",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"DROP INDEX IF EXISTS idx_albums_album_filter ON albums;", "ALTER TABLE albums MODIFY album_filter VARBINARY(2048) DEFAULT '';", "CREATE OR REPLACE INDEX idx_albums_album_filter ON albums (album_filter(512));"},
+		Statements: []string{"DROP INDEX IF EXISTS idx_albums_album_filter ON albums;\r\nALTER TABLE albums MODIFY album_filter VARBINARY(2048) DEFAULT '';\r\nCREATE OR REPLACE INDEX idx_albums_album_filter ON albums (album_filter(512));"},
 	},
 	{
 		ID:         "20220329-050000",
@@ -38,7 +38,7 @@ var DialectMySQL = Migrations{
 		ID:         "20220329-060000",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE albums MODIFY album_caption VARCHAR(1024);", "ALTER TABLE albums MODIFY album_description VARCHAR(2048);", "ALTER TABLE albums MODIFY album_notes VARCHAR(1024);", "ALTER TABLE cameras MODIFY camera_description VARCHAR(2048);", "ALTER TABLE cameras MODIFY camera_notes VARCHAR(1024);", "ALTER TABLE countries MODIFY country_description VARCHAR(2048);", "ALTER TABLE countries MODIFY country_notes VARCHAR(1024);", "ALTER TABLE details MODIFY keywords VARCHAR(2048);", "ALTER TABLE details MODIFY notes VARCHAR(2048);", "ALTER TABLE details MODIFY subject VARCHAR(1024);", "ALTER TABLE details MODIFY artist VARCHAR(1024);", "ALTER TABLE details MODIFY copyright VARCHAR(1024);", "ALTER TABLE details MODIFY license VARCHAR(1024);", "ALTER TABLE folders MODIFY folder_description VARCHAR(2048);", "ALTER TABLE labels MODIFY label_description VARCHAR(2048);", "ALTER TABLE labels MODIFY label_notes VARCHAR(1024);", "ALTER TABLE lenses MODIFY lens_description VARCHAR(2048);", "ALTER TABLE lenses MODIFY lens_notes VARCHAR(1024);", "ALTER TABLE subjects MODIFY subj_bio VARCHAR(2048);", "ALTER TABLE subjects MODIFY subj_notes VARCHAR(1024);"},
+		Statements: []string{"ALTER TABLE albums MODIFY album_caption VARCHAR(1024);\r\nALTER TABLE albums MODIFY album_description VARCHAR(2048);\r\nALTER TABLE albums MODIFY album_notes VARCHAR(1024);\r\nALTER TABLE cameras MODIFY camera_description VARCHAR(2048);\r\nALTER TABLE cameras MODIFY camera_notes VARCHAR(1024);\r\nALTER TABLE countries MODIFY country_description VARCHAR(2048);\r\nALTER TABLE countries MODIFY country_notes VARCHAR(1024);\r\nALTER TABLE details MODIFY keywords VARCHAR(2048);\r\nALTER TABLE details MODIFY notes VARCHAR(2048);\r\nALTER TABLE details MODIFY subject VARCHAR(1024);\r\nALTER TABLE details MODIFY artist VARCHAR(1024);\r\nALTER TABLE details MODIFY copyright VARCHAR(1024);\r\nALTER TABLE details MODIFY license VARCHAR(1024);\r\nALTER TABLE folders MODIFY folder_description VARCHAR(2048);\r\nALTER TABLE labels MODIFY label_description VARCHAR(2048);\r\nALTER TABLE labels MODIFY label_notes VARCHAR(1024);\r\nALTER TABLE lenses MODIFY lens_description VARCHAR(2048);\r\nALTER TABLE lenses MODIFY lens_notes VARCHAR(1024);\r\nALTER TABLE subjects MODIFY subj_bio VARCHAR(2048);\r\nALTER TABLE subjects MODIFY subj_notes VARCHAR(1024);"},
 	},
 	{
 		ID:         "20220329-061000",
@@ -50,7 +50,7 @@ var DialectMySQL = Migrations{
 		ID:         "20220329-070000",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE files MODIFY COLUMN IF EXISTS photo_taken_at DATETIME AFTER photo_uid;", "ALTER TABLE files ADD COLUMN IF NOT EXISTS photo_taken_at DATETIME AFTER photo_uid;"},
+		Statements: []string{"ALTER TABLE files MODIFY COLUMN IF EXISTS photo_taken_at DATETIME AFTER photo_uid;\r\nALTER TABLE files ADD COLUMN IF NOT EXISTS photo_taken_at DATETIME AFTER photo_uid;"},
 	},
 	{
 		ID:         "20220329-071000",
@@ -62,7 +62,7 @@ var DialectMySQL = Migrations{
 		ID:         "20220329-080000",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE files MODIFY IF EXISTS media_id VARBINARY(32) AFTER photo_taken_at;", "ALTER TABLE files ADD IF NOT EXISTS media_id VARBINARY(32) AFTER photo_taken_at;"},
+		Statements: []string{"ALTER TABLE files MODIFY IF EXISTS media_id VARBINARY(32) AFTER photo_taken_at;\r\nALTER TABLE files ADD IF NOT EXISTS media_id VARBINARY(32) AFTER photo_taken_at;"},
 	},
 	{
 		ID:         "20220329-081000",
@@ -80,7 +80,7 @@ var DialectMySQL = Migrations{
 		ID:         "20220329-090000",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE files MODIFY IF EXISTS time_index VARBINARY(64) AFTER photo_taken_at;", "ALTER TABLE files ADD IF NOT EXISTS time_index VARBINARY(64) AFTER photo_taken_at;"},
+		Statements: []string{"ALTER TABLE files MODIFY IF EXISTS time_index VARBINARY(64) AFTER photo_taken_at;\r\nALTER TABLE files ADD IF NOT EXISTS time_index VARBINARY(64) AFTER photo_taken_at;"},
 	},
 	{
 		ID:         "20220329-091000",
@@ -128,7 +128,7 @@ var DialectMySQL = Migrations{
 		ID:         "20221002-000100",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE links DROP COLUMN IF EXISTS can_edit;", "ALTER TABLE links DROP COLUMN IF EXISTS can_comment;"},
+		Statements: []string{"ALTER TABLE links DROP COLUMN IF EXISTS can_edit;\r\nALTER TABLE links DROP COLUMN IF EXISTS can_comment;"},
 	},
 	{
 		ID:         "20221015-100000",
@@ -140,7 +140,7 @@ var DialectMySQL = Migrations{
 		ID:         "20221015-100100",
 		Dialect:    "mysql",
 		Stage:      "pre",
-		Statements: []string{"ALTER IGNORE TABLE files_sync CHANGE account_id service_id INT UNSIGNED NOT NULL;", "ALTER IGNORE TABLE files_share CHANGE account_id service_id INT UNSIGNED NOT NULL;"},
+		Statements: []string{"ALTER IGNORE TABLE files_sync CHANGE account_id service_id INT UNSIGNED NOT NULL;\r\nALTER IGNORE TABLE files_share CHANGE account_id service_id INT UNSIGNED NOT NULL;"},
 	},
 	{
 		ID:         "20230102-000001",
@@ -152,19 +152,19 @@ var DialectMySQL = Migrations{
 		ID:         "20230211-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE files MODIFY IF EXISTS file_colors VARBINARY(18);", "ALTER TABLE files MODIFY IF EXISTS file_luminance VARBINARY(18);"},
+		Statements: []string{"ALTER TABLE files MODIFY IF EXISTS file_colors VARBINARY(18);\r\nALTER TABLE files MODIFY IF EXISTS file_luminance VARBINARY(18);"},
 	},
 	{
 		ID:         "20230309-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"UPDATE auth_users SET auth_provider = 'local' WHERE id = 1;", "UPDATE auth_users SET auth_provider = 'none' WHERE id = -1;", "UPDATE auth_users SET auth_provider = 'token' WHERE id = -2;", "UPDATE auth_users SET auth_provider = 'default' WHERE auth_provider = '' OR auth_provider = 'password' OR auth_provider IS NULL;"},
+		Statements: []string{"UPDATE auth_users SET auth_provider = 'local' WHERE id = 1;\r\nUPDATE auth_users SET auth_provider = 'none' WHERE id = -1;\r\nUPDATE auth_users SET auth_provider = 'token' WHERE id = -2;\r\nUPDATE auth_users SET auth_provider = 'default' WHERE auth_provider = '' OR auth_provider = 'password' OR auth_provider IS NULL;"},
 	},
 	{
 		ID:         "20230313-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"UPDATE auth_users SET user_role = 'contributor' WHERE user_role = 'uploader';", "UPDATE auth_sessions SET auth_provider = 'link' WHERE auth_provider = 'token';"},
+		Statements: []string{"UPDATE auth_users SET user_role = 'contributor' WHERE user_role = 'uploader';\r\nUPDATE auth_sessions SET auth_provider = 'link' WHERE auth_provider = 'token';"},
 	},
 	{
 		ID:         "20240112-000001",
@@ -176,7 +176,7 @@ var DialectMySQL = Migrations{
 		ID:         "20240701-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE auth_sessions MODIFY IF EXISTS refresh_token VARBINARY(2048) DEFAULT '';", "ALTER TABLE auth_sessions MODIFY IF EXISTS id_token VARBINARY(2048) DEFAULT '';"},
+		Statements: []string{"ALTER TABLE auth_sessions MODIFY IF EXISTS refresh_token VARBINARY(2048) DEFAULT '';\r\nALTER TABLE auth_sessions MODIFY IF EXISTS id_token VARBINARY(2048) DEFAULT '';"},
 	},
 	{
 		ID:         "20240709-000001",
@@ -188,25 +188,25 @@ var DialectMySQL = Migrations{
 		ID:         "20240915-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"ALTER TABLE photos MODIFY photo_lat DOUBLE;", "ALTER TABLE photos MODIFY photo_lng DOUBLE;"},
+		Statements: []string{"ALTER TABLE photos MODIFY photo_lat DOUBLE;\r\nALTER TABLE photos MODIFY photo_lng DOUBLE;"},
 	},
 	{
 		ID:         "20241010-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"UPDATE countries SET country_name = 'United States' WHERE country_name = 'USA' AND country_slug = 'usa';", "UPDATE albums SET album_location = 'United States' WHERE album_location = 'USA' AND album_type = 'state';"},
+		Statements: []string{"UPDATE countries SET country_name = 'United States' WHERE country_name = 'USA' AND country_slug = 'usa';\r\nUPDATE albums SET album_location = 'United States' WHERE album_location = 'USA' AND album_type = 'state';"},
 	},
 	{
 		ID:         "20241202-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"UPDATE auth_users_details SET birth_year = -1 WHERE birth_year >= 0 AND birth_year < 1000 OR birth_year < -1 OR birth_year IS NULL;", "UPDATE auth_users_details SET birth_month = -1 WHERE birth_month = 0 OR birth_month < -1 OR birth_month > 12 OR birth_month IS NULL;", "UPDATE auth_users_details SET birth_day = -1 WHERE birth_day = 0 OR birth_day < -1 OR birth_day > 31 OR birth_day IS NULL;", "UPDATE auth_users_details SET user_country = 'zz' WHERE user_country = '' OR user_country IS NULL;"},
+		Statements: []string{"UPDATE auth_users_details SET birth_year = -1 WHERE birth_year >= 0 AND birth_year < 1000 OR birth_year < -1 OR birth_year IS NULL;\r\nUPDATE auth_users_details SET birth_month = -1 WHERE birth_month = 0 OR birth_month < -1 OR birth_month > 12 OR birth_month IS NULL;\r\nUPDATE auth_users_details SET birth_day = -1 WHERE birth_day = 0 OR birth_day < -1 OR birth_day > 31 OR birth_day IS NULL;\r\nUPDATE auth_users_details SET user_country = 'zz' WHERE user_country = '' OR user_country IS NULL;"},
 	},
 	{
 		ID:         "20250117-000001",
 		Dialect:    "mysql",
 		Stage:      "pre",
-		Statements: []string{"ALTER TABLE photos CHANGE COLUMN IF EXISTS photo_description photo_caption VARCHAR(4096);", "ALTER TABLE photos CHANGE COLUMN IF EXISTS description_src caption_src VARBINARY(8);"},
+		Statements: []string{"ALTER TABLE photos CHANGE COLUMN IF EXISTS photo_description photo_caption VARCHAR(4096);\r\nALTER TABLE photos CHANGE COLUMN IF EXISTS description_src caption_src VARBINARY(8);"},
 	},
 	{
 		ID:         "20250315-000001",
@@ -224,7 +224,7 @@ var DialectMySQL = Migrations{
 		ID:         "20251005-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"UPDATE labels SET label_nsfw = 0 WHERE label_nsfw IS NULL;", "UPDATE photos_labels SET nsfw = 0 WHERE nsfw IS NULL;", "UPDATE photos_labels SET topicality = 0 WHERE topicality IS NULL;"},
+		Statements: []string{"UPDATE labels SET label_nsfw = 0 WHERE label_nsfw IS NULL;\r\nUPDATE photos_labels SET nsfw = 0 WHERE nsfw IS NULL;\r\nUPDATE photos_labels SET topicality = 0 WHERE topicality IS NULL;"},
 	},
 	{
 		ID:         "20251007-000001",
@@ -236,7 +236,7 @@ var DialectMySQL = Migrations{
 		ID:         "20260601-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"DROP INDEX IF EXISTS idx_albums_album_path ON albums;", "ALTER TABLE albums MODIFY album_path VARBINARY(1024);", "CREATE OR REPLACE INDEX idx_albums_album_path ON albums (album_path(512));"},
+		Statements: []string{"DROP INDEX IF EXISTS idx_albums_album_path ON albums;\r\nALTER TABLE albums MODIFY album_path VARBINARY(1024);\r\nCREATE OR REPLACE INDEX idx_albums_album_path ON albums (album_path(512));"},
 	},
 	{
 		ID:         "20260602-000001",
@@ -296,6 +296,12 @@ var DialectMySQL = Migrations{
 		ID:         "20261209-000001",
 		Dialect:    "mysql",
 		Stage:      "main",
-		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_scans (\n    algorithm VARCHAR(48) PRIMARY KEY,\n    generation VARCHAR(40),\n    manifest VARCHAR(64),\n    minimum DOUBLE,\n    incremental BOOLEAN\n);", "CREATE TABLE IF NOT EXISTS similarity_prints (\n    algorithm VARCHAR(48) NOT NULL,\n    file_uid VARCHAR(42) NOT NULL,\n    revision VARCHAR(80),\n    data LONGBLOB,\n    PRIMARY KEY (algorithm, file_uid)\n);", "CREATE TABLE IF NOT EXISTS similarity_matches (\n    generation VARCHAR(40) NOT NULL,\n    left_uid VARCHAR(42) NOT NULL,\n    right_uid VARCHAR(42) NOT NULL,\n    left_hash VARCHAR(40),\n    right_hash VARCHAR(40),\n    algorithm VARCHAR(48),\n    score DOUBLE,\n    native DOUBLE,\n    detail VARCHAR(512),\n    PRIMARY KEY (generation, left_uid, right_uid)\n);", "CREATE TABLE IF NOT EXISTS similarity_stack_members (\n    photo_uid VARCHAR(42) PRIMARY KEY,\n    center_uid VARCHAR(42)\n);", "CREATE INDEX IF NOT EXISTS idx_similarity_matches_score ON similarity_matches (generation, score);", "CREATE INDEX IF NOT EXISTS idx_similarity_stack_members_center_uid ON similarity_stack_members (center_uid);"},
+		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_scans (\r\n    algorithm VARCHAR(48) PRIMARY KEY,\r\n    generation VARCHAR(40),\r\n    manifest VARCHAR(64),\r\n    minimum DOUBLE,\r\n    incremental BOOLEAN\r\n);\r\nCREATE TABLE IF NOT EXISTS similarity_prints (\r\n    algorithm VARCHAR(48) NOT NULL,\r\n    file_uid VARCHAR(42) NOT NULL,\r\n    revision VARCHAR(80),\r\n    data LONGBLOB,\r\n    PRIMARY KEY (algorithm, file_uid)\r\n);\r\nCREATE TABLE IF NOT EXISTS similarity_matches (\r\n    generation VARCHAR(40) NOT NULL,\r\n    left_uid VARCHAR(42) NOT NULL,\r\n    right_uid VARCHAR(42) NOT NULL,\r\n    left_hash VARCHAR(40),\r\n    right_hash VARCHAR(40),\r\n    algorithm VARCHAR(48),\r\n    score DOUBLE,\r\n    native DOUBLE,\r\n    detail VARCHAR(512),\r\n    PRIMARY KEY (generation, left_uid, right_uid)\r\n);\r\nCREATE TABLE IF NOT EXISTS similarity_stack_members (\r\n    photo_uid VARCHAR(42) PRIMARY KEY,\r\n    center_uid VARCHAR(42)\r\n);\r\nCREATE INDEX IF NOT EXISTS idx_similarity_matches_score ON similarity_matches (generation, score);\r\nCREATE INDEX IF NOT EXISTS idx_similarity_stack_members_center_uid ON similarity_stack_members (center_uid);"},
+	},
+	{
+		ID:         "20261210-000001",
+		Dialect:    "mysql",
+		Stage:      "main",
+		Statements: []string{"ALTER TABLE similarity_matches ADD COLUMN IF NOT EXISTS inputs VARCHAR(64);"},
 	},
 }

@@ -1,0 +1,1 @@
+ALTER TABLE similarity_matches ADD COLUMN IF NOT EXISTS inputs VARCHAR(64);

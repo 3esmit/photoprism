@@ -5150,6 +5150,22 @@ msgstr "Mais duplicatas"
 msgid "Media Type"
 msgstr "Tipo de mídia"
 
+#: src/page/library/similarity.vue
+msgid "Search Algorithms"
+msgstr "Algoritmos da busca"
+
+#: src/page/library/similarity.vue
+msgid "Photos in Videos"
+msgstr "Fotos em vídeos"
+
+#: src/page/library/similarity.vue
+msgid "Default Photo"
+msgstr "Foto padrão"
+
+#: src/page/library/similarity.vue
+msgid "Exact Copy"
+msgstr "Cópia exata"
+
 #~ msgid "Allow configuration and use of connected apps and services for remote uploads and sync."
 #~ msgstr "Permitir a configuração e o uso de aplicativos e serviços conectados para uploads e sincronização remotos."
 

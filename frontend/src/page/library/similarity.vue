@@ -20,6 +20,7 @@
                     <v-checkbox
                       :model-value="group.allSelected"
                       :indeterminate="group.someSelected && !group.allSelected"
+                      :disabled="!group.selectable.length"
                       :label="group.id"
                       hide-details
                       @update:model-value="selectGroup(group, $event)"
@@ -32,7 +33,7 @@
                   <td>
                     <div class="d-flex align-center" :class="{ 'ps-6': group.children.length > 1 }">
                       <v-icon v-if="group.children.length > 1" icon="mdi-subdirectory-arrow-right" size="small" class="me-2" aria-hidden="true" />
-                      <v-checkbox v-model="selected" :value="a.ID" :label="group.children.length > 1 && a.ID === group.id ? a.ID + '-photo' : a.ID" hide-details />
+                      <v-checkbox v-model="selected" :value="a.ID" :label="algorithmTitle(a.ID)" :disabled="!searchAlgorithmIds.has(a.ID)" hide-details />
                     </div>
                   </td>
                   <td><v-number-input v-model="minimum[a.ID]" :disabled="a.ID === 'sha1'" :min="0" :max="100" :precision="1" control-variant="hidden" suffix="%" hide-details /></td>
@@ -50,9 +51,41 @@
       </v-expansion-panel>
     </v-expansion-panels>
     <v-row density="compact">
-      <v-col cols="12" sm="3"><v-select v-model="kind" :items="types" item-title="title" :label="$gettext('Media Type')" hide-details /></v-col>
-      <v-col cols="12" sm="3"><v-select v-model="order" :items="sorts" item-title="title" :label="$gettext('Sort Order')" hide-details /></v-col>
-      <v-col cols="12" sm="3"><v-number-input v-model="quorum" :min="1" :max="Math.max(1, selected.length)" :label="$gettext('Confirmations to Stack')" hide-details /></v-col>
+      <v-col cols="12" sm="6" lg="2"><v-select v-model="kind" :items="types" item-title="title" :label="$gettext('Media Type')" hide-details /></v-col>
+      <v-col cols="12" sm="6" lg="5">
+        <v-autocomplete
+          v-model="selected"
+          :items="searchAlgorithms"
+          item-value="ID"
+          :item-title="a => algorithmTitle(a.ID)"
+          :label="$gettext('Search Algorithms')"
+          multiple
+          clearable
+          hide-details
+        >
+          <template #selection="{ internalItem, index }">
+            <span v-if="index === 0" class="text-truncate">{{ internalItem.title }}</span>
+            <span v-else-if="index === 1" class="ms-1">+{{ selected.length - 1 }}</span>
+          </template>
+        </v-autocomplete>
+      </v-col>
+      <v-col cols="12" sm="6" lg="2"><v-select v-model="order" :items="sorts" item-title="title" :label="$gettext('Sort Order')" hide-details /></v-col>
+      <v-col cols="12" sm="6" lg="3"><v-number-input v-model="quorum" :min="1" :max="Math.max(1, selected.length)" :label="$gettext('Confirmations to Stack')" hide-details /></v-col>
+      <v-col v-for="id in selected" :key="id" cols="12" sm="6" md="4" lg="3">
+        <v-number-input
+          :model-value="threshold(id)"
+          :disabled="id === 'sha1'"
+          :label="algorithmTitle(id) + ' · ' + $gettext('Minimum Similarity')"
+          :min="0"
+          :max="100"
+          :precision="1"
+          control-variant="hidden"
+          suffix="%"
+          density="compact"
+          hide-details
+          @update:model-value="searchMinimum[id] = $event"
+        />
+      </v-col>
       <v-col class="d-flex align-center ga-2 flex-wrap">
         <v-btn :disabled="!selected.length || busy" @click="refresh(false)">{{ $gettext("Search") }}</v-btn>
         <v-btn :disabled="busy" @click="showSaved(false)">{{ $gettext("Saved Stacks") }}</v-btn>
@@ -68,17 +101,33 @@
     <v-btn v-if="preview && stackable.length && !pending.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
     <v-card v-for="group in groups" :key="group.Center.UID" variant="outlined" class="my-3">
-      <v-card-title>{{ group.Center.Name }}</v-card-title>
+      <v-card-title class="text-wrap">{{ group.Center.Name }}</v-card-title>
       <v-card-subtitle>{{ $gettext("Matches") }} · {{ group.Members.length }}</v-card-subtitle>
       <v-card-text>
-        <img v-if="group.Center.Kind === 'photo'" loading="lazy" width="160" height="160" class="d-block mb-2" :alt="group.Center.Name" :src="thumbnail(group.Center)" />
-        <audio v-if="group.Center.Kind === 'audio'" controls preload="none" :src="url(group.Center)" />
-        <a :href="url(group.Center)" target="_blank" rel="noopener">{{ $gettext("Open Original") }}</a>
+        <v-radio-group
+          v-if="preview && canStack && group.Center.Kind === 'photo' && stackable.includes(group)"
+          :model-value="preferred[group.Version] ?? group.PreferredUID"
+          :label="$gettext('Default Photo')"
+          hide-details
+          @update:model-value="preferred[group.Version] = $event"
+        >
+          <v-radio v-for="item in [group.Center, ...group.Members].filter(m => !m.Copy)" :key="item.UID" :value="item.UID" :label="item.Name" />
+        </v-radio-group>
         <v-list>
-          <v-list-item v-for="m in group.Members" :key="m.UID">
-            <template v-if="m.Kind === 'photo'" #prepend><img loading="lazy" width="80" height="80" class="me-3" :src="thumbnail(m)" :alt="m.Name" /></template>
-            <template #title><span v-if="m.Copy">{{ m.Name }}</span><a v-else :href="url(m)" target="_blank" rel="noopener">{{ m.Name }}</a></template>
+          <v-list-item v-for="m in [group.Center, ...group.Members]" :key="m.UID">
+            <template v-if="m.Kind === 'photo'" #prepend>
+              <img loading="lazy" width="96" height="80" class="me-3" style="object-fit: contain" :src="thumbnail(m)" :alt="m.Name" />
+            </template>
+            <template #title>
+              <span v-if="m.Copy" class="text-wrap">{{ m.Name }}</span>
+              <a v-else :href="url(m)" class="text-wrap" target="_blank" rel="noopener">{{ m.Name }}</a>
+            </template>
             <template #default>
+              <div class="text-medium-emphasis">
+                {{ fileDetails(m) }}
+                <template v-if="m.Copy"> · {{ $gettext("Exact Copy") }}</template>
+                <template v-else-if="m.UID === (preferred[group.Version] ?? group.PreferredUID) && m.Kind === 'photo'"> · {{ $gettext("Default Photo") }}</template>
+              </div>
               <audio v-if="m.Kind === 'audio'" controls preload="none" :src="url(m)" />
               <div v-if="m.Evidence">{{ m.Kind }} · {{ m.Evidence.length }} {{ $gettext("Confirmations") }}</div>
               <div v-for="e in m.Evidence" :key="e.Algorithm">{{ e.Algorithm }} · {{ e.Score.toFixed(1) }}% · {{ $gettext("Raw Score") }} {{ e.Native.toFixed(2) }} · {{ e.Detail }}</div>
@@ -86,7 +135,7 @@
           </v-list-item>
         </v-list>
         <v-btn v-if="group.Stacked" :to="{name: 'all', query: { q: 'uid:' + [group.Center, ...group.Members].filter(m => !m.Copy).map(m => m.UID).join('|') }}">{{ $gettext("Open in Library") }}</v-btn>
-        <v-btn v-if="group.Stacked && canStack" @click="undo(group.Center.UID)">{{ $gettext("Unstack") }}</v-btn>
+        <v-btn v-if="group.Stacked && canStack" @click="undo(group.StackUID || group.Center.UID)">{{ $gettext("Unstack") }}</v-btn>
       </v-card-text>
     </v-card>
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
@@ -100,8 +149,8 @@ export default {
   name: "PPageLibrarySimilarity",
   data() {
     return {
-      algorithms: [], jobs: {}, minimum: {}, incremental: {}, collapsed: [],
-      selected: ["sha1", "pdq"], quorum: 1, kind: "all", order: "match",
+      algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, preferred: {}, incremental: {}, collapsed: [],
+      selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
       preview: false, saved: false, busy: false, searched: false,
       error: "", timer: null, filter: null, revision: 0, disposed: false,
@@ -110,6 +159,7 @@ export default {
         { value: "photo", title: this.$gettext("Photos") },
         { value: "video", title: this.$gettext("Videos") },
         { value: "audio", title: this.$gettext("Audio") },
+        { value: "photo-in-video", title: this.$gettext("Photos in Videos") },
       ],
       sorts: [
         { value: "match", title: this.$gettext("Best Match") },
@@ -118,6 +168,30 @@ export default {
     };
   },
   computed: {
+    // searchAlgorithms lists the scans that can produce results in this classification.
+    searchAlgorithms() {
+      return this.algorithms.filter(a => {
+        switch (this.kind) {
+          case "photo":
+            return ["image", "file", "text"].includes(a.Kind);
+          case "video":
+            return a.ID === "sha1" || a.Kind === "video" || ["chromaprint", "audfprint", "bark"].includes(a.ID);
+          case "audio":
+            return a.ID === "sha1" || a.Kind === "audio";
+          case "photo-in-video":
+            return a.Kind === "photo-in-video";
+          default:
+            return true;
+        }
+      });
+    },
+    searchAlgorithmIds() {
+      return new Set(this.searchAlgorithms.map(a => a.ID));
+    },
+    // photoVariantIds identifies the plain photo rows that share a group name.
+    photoVariantIds() {
+      return new Set(this.algorithmGroups.filter(group => group.children.length > 1).map(group => group.id));
+    },
     // algorithmGroups groups the media variants without changing their API identifiers.
     algorithmGroups() {
       const ids = new Set(this.algorithms.map(a => a.ID));
@@ -132,26 +206,42 @@ export default {
         }
         groups.get(id).children.push(algorithm);
       }
-      return Array.from(groups.values(), group => ({
-        ...group,
-        allSelected: group.children.every(a => selected.has(a.ID)),
-        someSelected: group.children.some(a => selected.has(a.ID)),
-      }));
+      return Array.from(groups.values(), group => {
+        const selectable = group.children.filter(a => this.searchAlgorithmIds.has(a.ID));
+        return {
+          ...group, selectable,
+          allSelected: selectable.length > 0 && selectable.every(a => selected.has(a.ID)),
+          someSelected: selectable.some(a => selected.has(a.ID)),
+        };
+      });
     },
     // stackable excludes exact copies already represented by their library item.
     stackable() {
-      return this.groups.filter(group => !group.Stacked && group.Members.some(member => !member.Copy));
+      return this.groups.filter(group => !group.Stacked && group.Members.some(member => !member.Copy)
+        && !group.Members.some(member => member.Evidence?.some(e => e.Algorithm.endsWith("-photo-in-video"))));
     },
     // canStack checks the photo editing permission.
     canStack() {
-      return !this.$config.deny("photos", "update");
+      return this.kind !== "photo-in-video" && !this.$config.deny("photos", "update");
     },
     // options identifies every change that invalidates a preview.
     options() {
-      return JSON.stringify([this.selected, this.minimum, this.kind, this.order, this.quorum]);
+      return JSON.stringify([this.selected, this.minimum, this.searchMinimum, this.kind, this.order, this.quorum]);
     },
   },
   watch: {
+    // kind restores the previous search choices for this classification.
+    kind(current, previous) {
+      this.selectionByKind[previous] = [...this.selected];
+      const choices = this.selectionByKind[current] ?? {
+        all: ["sha1", "pdq"],
+        photo: ["sha1", "pdq"],
+        video: ["sha1", "vpdq"],
+        audio: ["sha1", "chromaprint"],
+        "photo-in-video": ["pdq-photo-in-video"],
+      }[current] ?? [];
+      this.selected = choices.filter(id => this.searchAlgorithmIds.has(id));
+    },
     // options discards the previous filter and any outstanding response.
     options() {
       this.revision++;
@@ -162,6 +252,7 @@ export default {
       this.searched = false;
       this.total = 0;
       this.pending = [];
+      this.preferred = {};
     },
     // selected bounds the confirmation count after an algorithm is removed.
     selected() {
@@ -181,13 +272,29 @@ export default {
     clearInterval(this.timer);
   },
   methods: {
+    threshold(id) {
+      return this.searchMinimum[id] ?? this.minimum[id];
+    },
+    fileDetails(item) {
+      const details = [];
+      if (item.Size > 0) {
+        details.push(new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(item.Size / 1024) + " KB");
+      }
+      if (item.Width > 0 && item.Height > 0) {
+        details.push(item.Width + " × " + item.Height);
+      }
+      return details.join(" · ");
+    },
+    algorithmTitle(id) {
+      return this.photoVariantIds.has(id) ? id + "-photo" : id;
+    },
     // toggleExpanded shows or hides the variants without changing their selection.
     toggleExpanded(id) {
       this.collapsed = this.collapsed.includes(id) ? this.collapsed.filter(key => key !== id) : [...this.collapsed, id];
     },
     // selectGroup updates all variants and keeps unrelated selections.
     selectGroup(group, value) {
-      const ids = new Set(group.children.map(a => a.ID));
+      const ids = new Set(group.selectable.map(a => a.ID));
       const remaining = this.selected.filter(id => !ids.has(id));
       this.selected = value ? [...remaining, ...ids] : remaining;
     },
@@ -227,9 +334,9 @@ export default {
       }
     },
     // scan starts one extractor and follows its progress.
-    async scan(id) {
+    async scan(id, minimum = this.minimum[id]) {
       try {
-        await api.post("similarity/scans/" + id, { Minimum: this.minimum[id], Incremental: this.incremental[id] });
+        await api.post("similarity/scans/" + id, { Minimum: minimum, Incremental: this.incremental[id] });
         this.jobs[id] = { State: "running", Processed: 0, Total: 0 };
         await this.status(false);
       } catch (err) {
@@ -249,7 +356,7 @@ export default {
     async runPending() {
       for (const id of this.pending) {
         if (this.jobs[id]?.State !== "running") {
-          await this.scan(id);
+          await this.scan(id, this.threshold(id));
         }
       }
     },
@@ -290,9 +397,9 @@ export default {
       }
       const revision = ++this.revision;
       const filter = {
-        Minimum: Object.fromEntries(this.selected.map(id => [id, this.minimum[id]])),
+        Minimum: Object.fromEntries(this.selected.map(id => [id, this.threshold(id)])),
         Quorum: preview ? this.quorum : 1,
-        Kind: this.kind,
+        Kind: this.kind === "photo-in-video" ? "all" : this.kind,
         Order: this.order,
         Offset: (this.page - 1) * this.count,
         Count: this.count,
@@ -322,7 +429,8 @@ export default {
     async apply() {
       try {
         const versions = this.stackable.map(group => group.Version);
-        await api.post("similarity/stacks", { Filter: this.filter, Versions: versions });
+        const preferred = Object.fromEntries(versions.filter(version => this.preferred[version]).map(version => [version, this.preferred[version]]));
+        await api.post("similarity/stacks", { Filter: this.filter, Versions: versions, Preferred: preferred });
         await this.refresh(true, true);
       } catch (err) {
         this.failure(err);

@@ -52,6 +52,8 @@ Uma comparação de 100.000 assinaturas dHash sintéticas de 64 bits, com um par
 
 ## Arquitetura e Plano de Adoção
 
+Ao reduzir o mínimo de uma varredura, por exemplo de 88% para 87%, a busca amplia o conjunto de candidatos. Para um par já publicado pelo mesmo algoritmo, o worker reaproveita a pontuação, a distância e o detalhe quando as revisões das duas assinaturas continuam válidas. Candidatos sem evidência válida passam pelo comparador. A API informa em `Jobs[algoritmo].Reused` quantos resultados da execução atual aproveitaram uma pontuação anterior. Em instalações antigas, o manifesto completo e idêntico também permite recuperar pontuações anteriores à gravação de revisões por par.
+
 1. **Ingestão e persistência.** As entidades de scans, assinaturas, evidências e membros de pilhas têm migrações para SQLite e MariaDB. Cada assinatura leva uma revisão das entradas. A publicação troca a geração dos pares em transação ao concluir o processamento.
 2. **Extração e recuperação.** O backend Go executa um processo Python por scan, reutiliza assinaturas já calculadas e limita a concorrência. O OCR e as transcrições são compartilhados entre os três scans de texto no diretório privado `similarity/text` do cache. O worker usa índices para hashes binários de tamanho fixo e para assinaturas com marcos ou permutações em comum.
 3. **Validação no acervo.** Execute primeiro PDQ, dHash e pHash numa amostra contendo espelhamentos, recompressões, imagens sem relação e fotos com fundos parecidos. Para áudio e vídeo, inclua transcodificações, trechos e vídeos com a mesma música e imagens diferentes. Meça acertos, falsos positivos e duração por scan antes de definir os limites de empilhamento do acervo.

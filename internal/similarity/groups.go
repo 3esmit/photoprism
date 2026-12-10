@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,6 +49,8 @@ func (f Filter) Validate() error {
 // Item identifies an accessible medium or an exact physical copy.
 type Item struct {
 	UID, FileUID, Name, Kind, Hash string
+	Size                           int64
+	Width, Height                  int
 	Copy                           bool
 }
 
@@ -67,10 +70,12 @@ type Member struct {
 
 // Group is a star of direct matches, with a version used to preview stacking.
 type Group struct {
-	Center  Item
-	Members []Member
-	Version string
-	Stacked bool
+	Center       Item
+	Members      []Member
+	Version      string
+	PreferredUID string
+	StackUID     string
+	Stacked      bool
 }
 
 // Result pages ranked groups and reports the scans needing a wider search.
@@ -87,19 +92,23 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 	if err := filter.Validate(); err != nil {
 		return result, err
 	}
-	var rows []struct{ FileUID, PhotoUID, FileName, FileHash, MediaType, PhotoType string }
+	var rows []struct {
+		FileUID, PhotoUID, FileName, FileHash, PhotoType string
+		FileSize                                         int64
+		FileWidth, FileHeight                            int
+	}
 	q := sourceQuery(db)
 	if session != nil {
 		q = search.ScopeVisiblePhotos(q, session)
 	}
-	if err := q.Select("files.file_uid,files.photo_uid,files.file_name,files.file_hash,files.media_type,photos.photo_type").Order("CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END,files.file_primary DESC,files.id").Scan(&rows).Error; err != nil {
+	if err := q.Select("files.file_uid,files.photo_uid,files.file_name,files.file_hash,photos.photo_type,files.file_size,files.file_width,files.file_height").Order("CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END,files.file_primary DESC,files.id").Scan(&rows).Error; err != nil {
 		return result, err
 	}
 	items := map[string]Item{}
 	byFile := map[string]Item{}
 	byHash := map[string]Item{}
 	for _, r := range rows {
-		i := Item{UID: r.PhotoUID, FileUID: r.FileUID, Name: r.FileName, Kind: kindOf(r.PhotoType), Hash: r.FileHash}
+		i := Item{UID: r.PhotoUID, FileUID: r.FileUID, Name: r.FileName, Kind: kindOf(r.PhotoType), Hash: r.FileHash, Size: r.FileSize, Width: r.FileWidth, Height: r.FileHeight}
 		byFile[i.FileUID] = i
 		if _, ok := byHash[i.Hash]; !ok {
 			byHash[i.Hash] = i
@@ -138,7 +147,7 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 		}
 		for _, d := range copies {
 			if owner, ok := byHash[d.FileHash]; ok && owner.Name != d.FileName {
-				copy := Item{UID: fmt.Sprintf("copy-%x", sha256.Sum256([]byte(d.FileRoot+"/"+d.FileName))), Name: d.FileName, Kind: owner.Kind, Hash: d.FileHash, Copy: true}
+				copy := Item{UID: fmt.Sprintf("copy-%x", sha256.Sum256([]byte(d.FileRoot+"/"+d.FileName))), Name: d.FileName, Kind: owner.Kind, Hash: d.FileHash, Size: owner.Size, Width: owner.Width, Height: owner.Height, Copy: true}
 				items[copy.UID] = copy
 				add(owner, copy, Evidence{"sha1", 100, 0, "identical bytes"})
 			}
@@ -183,11 +192,16 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 	}
 	for i := range grouped {
 		g := &grouped[i]
-		g.Stacked = center[g.Center.UID] == g.Center.UID
+		root := center[g.Center.UID]
+		g.Stacked = root != "" && center[root] == root
 		for _, m := range g.Members {
-			if !m.Copy && center[m.UID] != g.Center.UID {
+			if !m.Copy && center[m.UID] != root {
 				g.Stacked = false
 			}
+		}
+		if g.Stacked {
+			g.StackUID = root
+			g.PreferredUID = root
 		}
 	}
 	result.Total = len(grouped)
@@ -198,6 +212,22 @@ func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error)
 	start := min(filter.Offset, len(grouped))
 	result.Groups = grouped[start : start+min(count, len(grouped)-start)]
 	return result, nil
+}
+
+// preferredPhoto uses resolution first and then file size to choose the default photo.
+func preferredPhoto(g Group) string {
+	best := g.Center
+	for _, member := range g.Members {
+		if member.Copy || member.Kind != "photo" || best.Kind != "photo" {
+			continue
+		}
+		pixels := int64(member.Width) * int64(member.Height)
+		bestPixels := int64(best.Width) * int64(best.Height)
+		if pixels > bestPixels || pixels == bestPixels && member.Size > best.Size {
+			best = member.Item
+		}
+	}
+	return best.UID
 }
 
 // better orders pairs by independent votes, mean score and stable identifier.
@@ -267,6 +297,7 @@ func rank(items map[string]Item, votes map[pair]map[string]Evidence, f Filter) [
 			continue
 		}
 		g.Members = kept
+		g.PreferredUID = preferredPhoto(g)
 		claimed[g.Center.UID] = true
 		for _, m := range kept {
 			claimed[m.UID] = true
@@ -281,10 +312,14 @@ func rank(items map[string]Item, votes map[pair]map[string]Evidence, f Filter) [
 
 // Saved lists persisted stacks whose center and at least one member are visible.
 func Saved(db *gorm.DB, session *entity.Session) ([]Group, error) {
-	var rows []struct{ CenterUID, UID, FileUID, Name, Kind, Hash string }
+	var rows []struct {
+		CenterUID, UID, FileUID, Name, Kind, Hash string
+		FileSize                                  int64
+		FileWidth, FileHeight                     int
+	}
 	q := search.ScopeVisiblePhotos(sourceQuery(db), session).
 		Joins("JOIN similarity_stack_members AS stack ON stack.photo_uid = photos.photo_uid").
-		Select("stack.center_uid, photos.photo_uid AS uid, files.file_uid, files.file_name AS name, photos.photo_type AS kind, files.file_hash AS hash").
+		Select("stack.center_uid, photos.photo_uid AS uid, files.file_uid, files.file_name AS name, photos.photo_type AS kind, files.file_hash AS hash, files.file_size, files.file_width, files.file_height").
 		Order("stack.center_uid, photos.photo_uid, CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END, files.file_primary DESC, files.id")
 	if err := q.Scan(&rows).Error; err != nil {
 		return nil, err
@@ -297,7 +332,7 @@ func Saved(db *gorm.DB, session *entity.Session) ([]Group, error) {
 			if g.Center.UID != "" && len(g.Members) > 0 {
 				groups = append(groups, g)
 			}
-			g = Group{Stacked: true}
+			g = Group{Stacked: true, PreferredUID: row.CenterUID, StackUID: row.CenterUID}
 			center = row.CenterUID
 			last = ""
 		}
@@ -305,7 +340,7 @@ func Saved(db *gorm.DB, session *entity.Session) ([]Group, error) {
 			continue
 		}
 		last = row.UID
-		item := Item{UID: row.UID, FileUID: row.FileUID, Name: row.Name, Kind: kindOf(row.Kind), Hash: row.Hash}
+		item := Item{UID: row.UID, FileUID: row.FileUID, Name: row.Name, Kind: kindOf(row.Kind), Hash: row.Hash, Size: row.FileSize, Width: row.FileWidth, Height: row.FileHeight}
 		if row.UID == center {
 			g.Center = item
 		} else {
@@ -319,7 +354,7 @@ func Saved(db *gorm.DB, session *entity.Session) ([]Group, error) {
 }
 
 // Apply verifies the preview inside the transaction and records each original membership.
-func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string) error {
+func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string, preferred ...map[string]string) error {
 	if len(versions) == 0 || len(versions) > 1000 {
 		return errors.New("invalid preview")
 	}
@@ -354,6 +389,13 @@ func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string) error {
 			if len(members) < 2 {
 				continue
 			}
+			center := g.PreferredUID
+			if len(preferred) > 0 && preferred[0][g.Version] != "" {
+				center = preferred[0][g.Version]
+			}
+			if !slices.Contains(members, center) {
+				return errors.New("the selected default does not belong to the preview")
+			}
 			for _, uid := range members {
 				var old entity.SimilarityStackMember
 				r := tx.Where("photo_uid = ?", uid).Limit(1).Find(&old)
@@ -361,12 +403,12 @@ func Apply(db *gorm.DB, s *entity.Session, f Filter, versions []string) error {
 					return r.Error
 				}
 				if r.RowsAffected > 0 {
-					if old.CenterUID != g.Center.UID {
+					if old.CenterUID != center {
 						return errors.New("item already belongs to another stack")
 					}
 					continue
 				}
-				if err := tx.Create(&entity.SimilarityStackMember{PhotoUID: uid, CenterUID: g.Center.UID}).Error; err != nil {
+				if err := tx.Create(&entity.SimilarityStackMember{PhotoUID: uid, CenterUID: center}).Error; err != nil {
 					return err
 				}
 			}

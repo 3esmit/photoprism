@@ -1,5 +1,6 @@
 """Run with python -m unittest discover -s internal/similarity."""
 
+import io
 import os
 import subprocess
 import tempfile
@@ -8,16 +9,36 @@ from pathlib import Path
 from unittest.mock import patch
 
 import engine
-import frame_pairs
+import worker
 
 
 class CandidateTest(unittest.TestCase):
+    def test_widening_pdq_reuses_only_known_pairs(self):
+        # At 88% there is one exact pair. At 87% two more pairs qualify.
+        prints = ["0" * 64, "0" * 64, f"{(1 << 32) - 1:064x}"]
+        entries = [(uid, [["0", [value]]]) for uid, value in zip("abc", prints)]
+        previous = '{"a":{"b":{"Score":100,"Native":0,"Detail":"previous evidence"}}}\n'
+        with (
+            patch("sys.stdin", io.StringIO(previous)),
+            patch.object(engine, "respond") as sink,
+            patch.object(engine, "compare", wraps=engine.compare) as score,
+        ):
+            emit = worker.with_published_scores(vars(engine), ["a", "b"])
+            with patch.object(engine, "emit_pairs", emit):
+                engine.match_entries("pdq", 87, entries)
+            matches = [c.args[0] for c in sink.call_args_list if "score" in c.args[0]]
+            self.assertEqual(score.call_count, 2)
+            self.assertEqual([c.args[0]["lookup"] for c in sink.call_args_list if "lookup" in c.args[0]], [["a", "b"]])
+            self.assertEqual([m["score"] for m in matches], [100, 87.5, 87.5])
+            self.assertTrue(matches[0]["reused"])
+            self.assertEqual(matches[0]["detail"], "previous evidence")
+
     def test_photo_in_video_pairs_only_compare_different_media(self):
         records = [["0", ["0000000000000000"]]]
         photos = [("photo-a", records), ("photo-b", records)]
         videos = [("video-a", records), ("video-b", records)]
         with patch.object(engine, "respond") as sink:
-            frame_pairs.match_frames(vars(engine), "ahash", 100, photos, videos)
+            worker.match_frames(vars(engine), "ahash", 100, photos, videos)
         self.assertEqual(
             {(call.args[0]["left"], call.args[0]["right"]) for call in sink.call_args_list},
             {("video-a", "photo-a"), ("video-a", "photo-b"),

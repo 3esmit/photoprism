@@ -1,9 +1,10 @@
-"""Compare photos with video frames using the existing signature extractor."""
+"""Serve a similarity scan with optional reuse of published scores."""
 
 import json
 import math
 import os
 import sys
+from functools import lru_cache
 
 
 def match_frames(engine, algorithm, minimum, photos, videos):
@@ -45,10 +46,44 @@ def match_frames(engine, algorithm, minimum, photos, videos):
         emit(algorithm, minimum, uid, records, (photos[i] for i in sorted(candidates)))
 
 
-def serve(engine, algorithm, minimum):
+def with_published_scores(engine, known_left):
+    score_new = engine["emit_pairs"]
+    # Fetch neighboring left endpoints together, keeping only a few batches in memory.
+    batch_size = 32
+    batch_by_uid = {uid: i // batch_size for i, uid in enumerate(known_left)}
+
+    @lru_cache(maxsize=4)
+    def scores(batch):
+        start = batch * batch_size
+        engine["respond"]({"lookup": known_left[start:start + batch_size]})
+        return json.loads(sys.stdin.readline())
+
+    def emit(algorithm, minimum, uid, records, others):
+        if uid not in batch_by_uid:
+            return score_new(algorithm, minimum, uid, records, others)
+        saved = scores(batch_by_uid[uid]).get(uid, {})
+
+        def unknown():
+            for other, values in others:
+                row = saved.get(other)
+                if row is None:
+                    yield other, values
+                elif row["Score"] >= minimum:
+                    engine["respond"]({
+                        "left": uid, "right": other, "score": row["Score"],
+                        "native": row["Native"], "detail": row["Detail"], "reused": True,
+                    })
+
+        score_new(algorithm, minimum, uid, records, unknown())
+
+    return emit
+
+
+def serve(engine, algorithm, minimum, frames):
     engine["prepare"](algorithm)
     respond = engine["respond"]
     respond({"ready": True})
+    entries = []
     groups = {"photo": [], "video": []}
     for line in sys.stdin:
         item = json.loads(line)
@@ -59,13 +94,21 @@ def serve(engine, algorithm, minimum):
             if value is None:
                 value = engine["fingerprint"](algorithm, item)
             if value:
-                groups[item["kind"]].append((item["uid"], value))
+                target = groups[item["kind"]] if frames else entries
+                target.append((item["uid"], value))
             respond({"data": value})
         except Exception as error:  # isolate per-file failures
             respond({"error": str(error)[:512]})
     else:
         return
-    match_frames(engine, algorithm, minimum, groups["photo"], groups["video"])
+    if item.get("known"):
+        known = set(item["known"])
+        left = groups["video"] if frames else entries
+        engine["emit_pairs"] = with_published_scores(engine, [uid for uid, _ in left if uid in known])
+    if frames:
+        match_frames(engine, algorithm, minimum, groups["photo"], groups["video"])
+    else:
+        engine["match_entries"](algorithm, minimum, entries)
     respond({"done": True})
 
 
@@ -76,7 +119,7 @@ if __name__ == "__main__":
     engine["protocol"] = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
     try:
-        serve(engine, sys.argv[1], float(sys.argv[2]))
+        serve(engine, sys.argv[1], float(sys.argv[2]), sys.argv[4] == "photo-in-video")
     except Exception as error:
         engine["respond"]({"error": str(error)[:512]})
         sys.exit(1)

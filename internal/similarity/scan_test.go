@@ -79,14 +79,16 @@ func TestScanLifecycle(t *testing.T) {
 	require.Len(t, group.Members, 1)
 	require.Len(t, group.Members[0].Evidence, 2)
 	require.Error(t, Apply(db, nil, filter, []string{"stale"}))
-	require.NoError(t, Apply(db, nil, filter, []string{group.Version}))
-	require.NoError(t, Apply(db, nil, filter, []string{group.Version}))
+	require.Error(t, Apply(db, nil, filter, []string{group.Version}, map[string]string{group.Version: "invalid"}))
+	preferred := map[string]string{group.Version: group.Members[0].UID}
+	require.NoError(t, Apply(db, nil, filter, []string{group.Version}, preferred))
+	require.NoError(t, Apply(db, nil, filter, []string{group.Version}, preferred))
 	saved, err := Saved(db, nil)
 	require.NoError(t, err)
 	require.Len(t, saved, 1)
-	require.Equal(t, group.Center.UID, saved[0].Center.UID)
-	require.NoError(t, Undo(db, nil, group.Center.UID))
-	require.Error(t, Undo(db, nil, group.Center.UID))
+	require.Equal(t, group.Members[0].UID, saved[0].Center.UID)
+	require.NoError(t, Undo(db, nil, saved[0].Center.UID))
+	require.Error(t, Undo(db, nil, saved[0].Center.UID))
 	filter.Minimum["lzjd-audio"] = 90
 	result, err = Groups(db, nil, filter)
 	require.NoError(t, err)
@@ -101,6 +103,16 @@ func TestScanLifecycle(t *testing.T) {
 	require.NoError(t, Start(conf, "sha1", 100, true))
 	require.Eventually(t, func() bool { return Progress()["sha1"].State == "complete" }, 3*time.Second, 10*time.Millisecond)
 	RunIncremental(context.Background(), conf)
+}
+
+func TestPreferredPhoto(t *testing.T) {
+	center := Item{UID: "center", Kind: "photo", Width: 800, Height: 600, Size: 300000}
+	g := Group{Center: center, Members: []Member{
+		{Item: Item{UID: "larger", Kind: "photo", Width: 1600, Height: 1200, Size: 100000}},
+		{Item: Item{UID: "quality", Kind: "photo", Width: 1600, Height: 1200, Size: 200000}},
+		{Item: Item{UID: "copy", Kind: "photo", Width: 2000, Height: 2000, Size: 900000, Copy: true}},
+	}}
+	require.Equal(t, "quality", preferredPhoto(g))
 }
 
 // TestRank checks vote ordering, media filters, quorum and direct center membership.
@@ -174,4 +186,29 @@ func TestMirrorScan(t *testing.T) {
 	require.Len(t, evidence, 1)
 	require.Equal(t, "pdq", evidence[0].Algorithm)
 	require.Contains(t, evidence[0].Detail, "reflect")
+	var baseline entity.SimilarityMatch
+	require.NoError(t, db.First(&baseline, "algorithm = ?", "pdq").Error)
+	progress = &task{}
+	require.NoError(t, scan(context.Background(), conf, alg, 87, false, progress))
+	require.Equal(t, 1, progress.Reused)
+	var widened entity.SimilarityMatch
+	require.NoError(t, db.First(&widened, "algorithm = ?", "pdq").Error)
+	require.NotEqual(t, baseline.Generation, widened.Generation)
+	widened.Generation = baseline.Generation
+	require.Equal(t, baseline, widened)
+
+	// An older or stale score must be computed again, even with identical file UIDs.
+	for _, inputs := range []string{"", pairInputs("changed", "signature")} {
+		require.NoError(t, db.Model(&entity.SimilarityMatch{}).Where("algorithm = ?", "pdq").UpdateColumn("inputs", inputs).Error)
+		require.NoError(t, db.Model(&entity.SimilarityScan{}).Where("algorithm = ?", "pdq").UpdateColumn("manifest", "").Error)
+		var setting entity.SimilarityScan
+		require.NoError(t, db.First(&setting, "algorithm = ?", "pdq").Error)
+		progress = &task{}
+		require.NoError(t, scan(context.Background(), conf, alg, setting.Minimum-1, false, progress))
+		require.Zero(t, progress.Reused)
+		var fresh entity.SimilarityMatch
+		require.NoError(t, db.First(&fresh, "algorithm = ?", "pdq").Error)
+		require.Equal(t, baseline.Inputs, fresh.Inputs)
+		require.Equal(t, baseline.Score, fresh.Score)
+	}
 }

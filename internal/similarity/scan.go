@@ -31,8 +31,8 @@ import (
 //go:embed engine.py
 var engine string
 
-//go:embed frame_pairs.py
-var framePairs string
+//go:embed worker.py
+var worker string
 
 // Algorithm describes one independently runnable scan.
 type Algorithm struct {
@@ -153,6 +153,7 @@ func (a Algorithm) accepts(left, right string) bool {
 type Status struct {
 	State, Error             string
 	Processed, Total, Failed int
+	Reused                   int
 }
 type task struct {
 	Status
@@ -288,8 +289,9 @@ type input struct {
 	Data     json.RawMessage `json:"data,omitempty"`
 }
 type reply struct {
-	Ready, Done                bool
+	Ready, Done, Reused        bool
 	Error, Left, Right, Detail string
+	Lookup                     []string
 	Data                       json.RawMessage
 	Score, Native              float64
 }
@@ -428,10 +430,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 			python = "python3"
 		}
 	}
-	args := []string{"-u", "-c", engine, extractor, fmt.Sprint(minimum)}
-	if a.Kind == "photo-in-video" {
-		args = []string{"-u", "-c", framePairs, extractor, fmt.Sprint(minimum), engine}
-	}
+	args := []string{"-u", "-c", worker, extractor, fmt.Sprint(minimum), engine, a.Kind}
 	cmd := exec.CommandContext(ctx, python, args...)
 	cmd.Env = append(os.Environ(), "PP_SCAN_FFMPEG="+conf.FFmpegBin(), "PP_SCAN_FFPROBE="+conf.FFprobeBin(), "PP_SCAN_CACHE="+filepath.Join(conf.CachePath(), "similarity"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -462,6 +461,7 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	if !r.Ready {
 		return fmt.Errorf("extractor: %s", r.Error)
 	}
+	revisions := make(map[string]string, len(sources))
 	for start := 0; start < len(sources); start += 128 {
 		end := min(len(sources), start+128)
 		var batch []input
@@ -498,7 +498,10 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 				t.Failed++
 				t.Error = r.Error
 				jobs.Unlock()
-			} else if in.Data == nil {
+			} else {
+				revisions[in.UID] = in.Revision
+			}
+			if r.Error == "" && in.Data == nil {
 				p := entity.SimilarityPrint{Algorithm: extractor, FileUID: in.UID, Revision: in.Revision, Data: r.Data}
 				if err = db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&p).Error; err != nil {
 					return err
@@ -509,10 +512,20 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 			jobs.Unlock()
 		}
 	}
-	if err = enc.Encode(map[string]bool{"match": true}); err != nil {
+	var known []string
+	unchanged := old.Manifest != "" && old.Manifest == hex.EncodeToString(manifest.Sum(nil)) && t.Failed == 0
+	if old.Generation != "" {
+		q := db.Model(&entity.SimilarityMatch{}).Where("generation = ? AND algorithm = ?", old.Generation, a.ID)
+		if !unchanged {
+			q = q.Where("inputs <> ''")
+		}
+		if err := q.Distinct().Pluck("left_uid", &known).Error; err != nil {
+			return err
+		}
+	}
+	if err = enc.Encode(map[string]any{"match": true, "known": known}); err != nil {
 		return err
 	}
-	_ = stdin.Close()
 	generation := rnd.GenerateUID('s')
 	batch := make([]entity.SimilarityMatch, 0, 100)
 	published := false
@@ -529,8 +542,23 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 		if r.Error != "" {
 			return errors.New(r.Error)
 		}
+		if len(r.Lookup) > 0 {
+			scores, err := publishedScores(db, old, r.Lookup, revisions, unchanged)
+			if err != nil {
+				return err
+			}
+			if err := enc.Encode(scores); err != nil {
+				return err
+			}
+			continue
+		}
 		if !r.Done {
-			batch = append(batch, entity.SimilarityMatch{Generation: generation, Algorithm: a.ID, LeftUID: r.Left, RightUID: r.Right, LeftHash: hashByUID[r.Left], RightHash: hashByUID[r.Right], Score: r.Score, Native: r.Native, Detail: r.Detail})
+			batch = append(batch, entity.SimilarityMatch{Generation: generation, Algorithm: a.ID, LeftUID: r.Left, RightUID: r.Right, LeftHash: hashByUID[r.Left], RightHash: hashByUID[r.Right], Inputs: pairInputs(revisions[r.Left], revisions[r.Right]), Score: r.Score, Native: r.Native, Detail: r.Detail})
+			if r.Reused {
+				jobs.Lock()
+				t.Reused++
+				jobs.Unlock()
+			}
 		}
 		if len(batch) == cap(batch) || r.Done && len(batch) > 0 {
 			if err = db.Create(&batch).Error; err != nil {
@@ -565,4 +593,36 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	})
 	published = err == nil
 	return err
+}
+
+// pairInputs binds a directional score to the revisions of both signatures.
+// The revisions already cover the engine, its runtime, content and preview inputs.
+func pairInputs(left, right string) string {
+	if left == "" || right == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("pair-v1:"+left+":"+right)))
+}
+
+type publishedScore struct {
+	Score, Native float64
+	Detail        string
+}
+
+func publishedScores(db *gorm.DB, scan entity.SimilarityScan, left []string, revisions map[string]string, unchanged bool) (map[string]map[string]publishedScore, error) {
+	scores := map[string]map[string]publishedScore{}
+	var matches []entity.SimilarityMatch
+	if err := db.Where("generation = ? AND algorithm = ? AND left_uid IN ?", scan.Generation, scan.Algorithm, left).Find(&matches).Error; err != nil {
+		return nil, err
+	}
+	for _, m := range matches {
+		key := pairInputs(revisions[m.LeftUID], revisions[m.RightUID])
+		if key != "" && (m.Inputs == key || m.Inputs == "" && unchanged) {
+			if scores[m.LeftUID] == nil {
+				scores[m.LeftUID] = map[string]publishedScore{}
+			}
+			scores[m.LeftUID][m.RightUID] = publishedScore{m.Score, m.Native, m.Detail}
+		}
+	}
+	return scores, nil
 }
