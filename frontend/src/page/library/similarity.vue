@@ -98,6 +98,7 @@
       <v-btn size="small" @click="runPending">{{ $gettext("Run Scans") }}</v-btn>
     </v-alert>
     <v-progress-linear v-if="busy" indeterminate />
+    <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     <v-btn v-if="preview && stackable.length && !pending.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
     <v-card v-for="group in groups" :key="group.Center.UID" variant="outlined" class="my-3">
