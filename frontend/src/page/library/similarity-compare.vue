@@ -1,5 +1,5 @@
 <template>
-  <v-btn v-if="visual.length >= 2" variant="tonal" prepend-icon="mdi-compare" @click="open">{{ $gettext("Show comparison") }}</v-btn>
+  <v-btn v-if="visual.length >= 2" color="primary" variant="flat" prepend-icon="mdi-compare" @click="open">{{ $gettext("Show comparison") }}</v-btn>
   <v-dialog v-if="dialog" fullscreen :persistent="applying" :model-value="dialog" @update:model-value="close">
     <v-card class="fullscreen-comparison" @keydown.left="navigateSlide($event, -1)" @keydown.right="navigateSlide($event, 1)">
       <v-card-title class="d-flex align-center">{{ $gettext("Show comparison") }}<v-spacer />

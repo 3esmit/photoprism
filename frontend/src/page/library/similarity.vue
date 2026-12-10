@@ -116,19 +116,17 @@
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     <v-btn v-if="preview && stackable.length && !pending.length && !partial.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
-    <v-card v-for="(group, index) in groups" :key="group.Center.UID" variant="outlined" class="my-3">
-      <v-card-title class="text-wrap d-flex ga-2 align-center">
+    <v-card v-for="(group, index) in groups" :key="group.Center.UID" variant="outlined" class="similarity-result-card my-3">
+      <v-card-title class="d-flex align-center ga-2 flex-wrap">
         <input v-if="!saved && !$config.deny('photos','update')" type="checkbox" :checked="selectedFindings.includes(group.Version)"
           :aria-label="$gettext('Select result') + ' · ' + group.Center.Name" @change="checkGroup(group, $event.target.checked)" />
-        {{ group.Center.Name }}
-      </v-card-title>
-      <v-card-subtitle>{{ $gettext("Matches") }} · {{ group.Members.length }}</v-card-subtitle>
-      <div class="px-4 pt-2">
         <similarity-compare :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
           :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: quorum } : null"
           :previous-finding="index > 0 || page > 1" :next-finding="index + 1 < groups.length || page * count < total"
           @navigate="moveComparison(index, $event)" @reviewed="finishComparison(group, index, $event)" />
-      </div>
+        <span class="text-wrap">{{ group.Center.Name }}</span>
+      </v-card-title>
+      <v-card-subtitle>{{ $gettext("Matches") }} · {{ group.Members.length }}</v-card-subtitle>
       <v-card-text>
         <v-radio-group
           v-if="preview && canStack && group.Center.Kind === 'photo' && stackable.includes(group)"

@@ -60,7 +60,7 @@
         <span>{{ history.length + 1 }}</span>
         <v-btn :disabled="!result.Next || busy" @click="search(result.Next, 'next')">{{ $gettext("Next") }}</v-btn>
       </div>
-      <v-card v-for="(pair, index) in result.Pairs" :key="comparisonKey(pair)" class="my-3 pa-3" variant="outlined">
+      <v-card v-for="(pair, index) in result.Pairs" :key="comparisonKey(pair)" class="similarity-result-card my-3 pa-3" variant="outlined">
         <div class="d-flex align-center ga-3 mb-2">
           <input v-if="canUpdate" type="checkbox" :checked="selectedFindings.includes(pair.Version)"
             :aria-label="$gettext('Select result') + ' · ' + pair.Left.Name + ' / ' + pair.Right.Name" @change="checkPair(pair, $event.target.checked)" />
