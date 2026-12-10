@@ -5,16 +5,46 @@
         <v-expansion-panel-text>
           <v-table density="compact">
             <thead><tr><th>{{ $gettext("Algorithm") }}</th><th>{{ $gettext("Minimum Similarity") }}</th><th>{{ $gettext("Incremental") }}</th><th>{{ $gettext("Scan") }}</th></tr></thead>
-            <tbody><tr v-for="a in algorithms" :key="a.ID">
-              <td><v-checkbox v-model="selected" :value="a.ID" :label="a.ID" hide-details /></td>
-              <td><v-number-input v-model="minimum[a.ID]" :disabled="a.ID === 'sha1'" :min="0" :max="100" :precision="1" control-variant="hidden" suffix="%" hide-details /></td>
-              <td><v-checkbox v-if="a.ID !== 'sha1'" v-model="incremental[a.ID]" :aria-label="$gettext('Incremental')" hide-details /></td>
-              <td>
-                <v-btn v-if="jobs[a.ID]?.State === 'running'" size="small" @click="cancel(a.ID)">{{ $gettext("Cancel") }} {{ jobs[a.ID].Processed }}/{{ jobs[a.ID].Total }}</v-btn>
-                <v-btn v-else-if="a.ID !== 'sha1'" size="small" @click="scan(a.ID)">{{ $gettext("Run Scan") }}</v-btn>
-                <span v-if="jobs[a.ID]" role="status">{{ jobs[a.ID].State }} {{ jobs[a.ID].Error }}</span>
-              </td>
-            </tr></tbody>
+            <tbody v-for="group in algorithmGroups" :key="group.id">
+              <tr v-if="group.children.length > 1">
+                <th colspan="4" scope="rowgroup">
+                  <div class="d-flex align-center">
+                    <v-btn
+                      :icon="collapsed.includes(group.id) ? 'mdi-chevron-right' : 'mdi-chevron-down'"
+                      :aria-expanded="!collapsed.includes(group.id)"
+                      :aria-label="(collapsed.includes(group.id) ? $gettext('Expand') : $gettext('Collapse')) + ' ' + group.id"
+                      variant="text"
+                      size="x-small"
+                      @click="toggleExpanded(group.id)"
+                    />
+                    <v-checkbox
+                      :model-value="group.allSelected"
+                      :indeterminate="group.someSelected && !group.allSelected"
+                      :label="group.id"
+                      hide-details
+                      @update:model-value="selectGroup(group, $event)"
+                    />
+                  </div>
+                </th>
+              </tr>
+              <template v-if="!collapsed.includes(group.id)">
+                <tr v-for="a in group.children" :key="a.ID">
+                  <td>
+                    <div class="d-flex align-center" :class="{ 'ps-6': group.children.length > 1 }">
+                      <v-icon v-if="group.children.length > 1" icon="mdi-subdirectory-arrow-right" size="small" class="me-2" aria-hidden="true" />
+                      <v-checkbox v-model="selected" :value="a.ID" :label="group.children.length > 1 && a.ID === group.id ? a.ID + '-photo' : a.ID" hide-details />
+                    </div>
+                  </td>
+                  <td><v-number-input v-model="minimum[a.ID]" :disabled="a.ID === 'sha1'" :min="0" :max="100" :precision="1" control-variant="hidden" suffix="%" hide-details /></td>
+                  <td><v-checkbox v-if="a.ID !== 'sha1'" v-model="incremental[a.ID]" :aria-label="$gettext('Incremental')" hide-details /></td>
+                  <td>
+                    <v-btn v-if="jobs[a.ID]?.State === 'running'" size="small" @click="cancel(a.ID)">{{ $gettext("Cancel") }} {{ jobs[a.ID].Processed }}/{{ jobs[a.ID].Total }}</v-btn>
+                    <v-btn v-else-if="a.ID !== 'sha1'" size="small" @click="scan(a.ID)">{{ $gettext("Run Scan") }}</v-btn>
+                    <span v-if="jobs[a.ID]" role="status">{{ jobs[a.ID].State }} {{ jobs[a.ID].Error }}</span>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
           </v-table>
         </v-expansion-panel-text>
       </v-expansion-panel>
@@ -70,7 +100,7 @@ export default {
   name: "PPageLibrarySimilarity",
   data() {
     return {
-      algorithms: [], jobs: {}, minimum: {}, incremental: {},
+      algorithms: [], jobs: {}, minimum: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
       preview: false, saved: false, busy: false, searched: false,
@@ -88,6 +118,26 @@ export default {
     };
   },
   computed: {
+    // algorithmGroups groups the media variants without changing their API identifiers.
+    algorithmGroups() {
+      const ids = new Set(this.algorithms.map(a => a.ID));
+      const selected = new Set(this.selected);
+      const groups = new Map();
+      for (const algorithm of this.algorithms) {
+        // phash-video is a separate temporal extractor, not a photo hash variant.
+        const base = algorithm.ID === "phash-video" ? algorithm.ID : algorithm.ID.replace(/-(photo-in-video|video|audio)$/, "");
+        const id = ids.has(base) ? base : algorithm.ID;
+        if (!groups.has(id)) {
+          groups.set(id, { id, children: [] });
+        }
+        groups.get(id).children.push(algorithm);
+      }
+      return Array.from(groups.values(), group => ({
+        ...group,
+        allSelected: group.children.every(a => selected.has(a.ID)),
+        someSelected: group.children.some(a => selected.has(a.ID)),
+      }));
+    },
     // stackable excludes exact copies already represented by their library item.
     stackable() {
       return this.groups.filter(group => !group.Stacked && group.Members.some(member => !member.Copy));
@@ -131,6 +181,16 @@ export default {
     clearInterval(this.timer);
   },
   methods: {
+    // toggleExpanded shows or hides the variants without changing their selection.
+    toggleExpanded(id) {
+      this.collapsed = this.collapsed.includes(id) ? this.collapsed.filter(key => key !== id) : [...this.collapsed, id];
+    },
+    // selectGroup updates all variants and keeps unrelated selections.
+    selectGroup(group, value) {
+      const ids = new Set(group.children.map(a => a.ID));
+      const remaining = this.selected.filter(id => !ids.has(id));
+      this.selected = value ? [...remaining, ...ids] : remaining;
+    },
     // thumbnail opens the authenticated thumbnail for a visual comparison.
     thumbnail(item) {
       return this.$config.contentUri + "/t/" + item.Hash + "/" + this.$config.previewToken + "/tile_224";

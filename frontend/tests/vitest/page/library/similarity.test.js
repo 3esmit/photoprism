@@ -15,6 +15,32 @@ function context() {
 
 describe("Library similarity", () => {
   afterEach(() => vi.restoreAllMocks());
+  it("groups photo, video and audio variants without merging distinct extractors", () => {
+    const vm = context();
+    vm.algorithms = ["sha1", "ahash", "phash", "ssdeep", "phash-video", "ssdeep-video", "ssdeep-audio", "ahash-photo-in-video"].map(ID => ({ ID }));
+    vm.selected = ["sha1", "ahash"];
+    const groups = Similarity.computed.algorithmGroups.call(vm);
+    const variants = Object.fromEntries(groups.map(g => [g.id, g.children.map(a => a.ID)]));
+    expect(variants).toEqual({
+      sha1: ["sha1"],
+      ahash: ["ahash", "ahash-photo-in-video"],
+      phash: ["phash"],
+      ssdeep: ["ssdeep", "ssdeep-video", "ssdeep-audio"],
+      "phash-video": ["phash-video"],
+    });
+    const ahash = groups.find(g => g.id === "ahash");
+    expect(ahash).toMatchObject({ allSelected: false, someSelected: true });
+    vm.selectGroup(ahash, true);
+    expect(vm.selected).toEqual(["sha1", "ahash", "ahash-photo-in-video"]);
+    expect(Similarity.computed.algorithmGroups.call(vm).find(g => g.id === "ahash").allSelected).toBe(true);
+    vm.toggleExpanded(ahash.id);
+    expect(vm.collapsed).toEqual(["ahash"]);
+    expect(vm.selected).toEqual(["sha1", "ahash", "ahash-photo-in-video"]);
+    vm.toggleExpanded(ahash.id);
+    expect(vm.collapsed).toEqual([]);
+    vm.selectGroup(ahash, false);
+    expect(vm.selected).toEqual(["sha1"]);
+  });
   it("previews using the chosen quorum and sends only the previewed versions on confirmation", async () => {
     const vm = context();
     const group = { Version: "reviewed", Members: [{ Copy: false }], Stacked: false };
