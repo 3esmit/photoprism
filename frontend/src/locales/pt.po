@@ -6222,3 +6222,6 @@ msgstr "O arquivo selecionado ainda não tem uma assinatura dHash válida."
 
 msgid "Find matches for this file"
 msgstr "Buscar pares deste arquivo"
+
+msgid "Verifying saved preview signatures"
+msgstr "Validando assinaturas de prévias"

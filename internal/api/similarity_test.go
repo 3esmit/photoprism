@@ -20,6 +20,11 @@ func TestSimilarity(t *testing.T) {
 	require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 	require.Equal(t, http.StatusBadRequest, PerformRequestWithBody(app, "POST", "/api/v1/similarity/groups", `{"Minimum":{"pdq":120},"Quorum":1}`).Code)
 	require.Equal(t, http.StatusOK, PerformRequestWithBody(app, "POST", "/api/v1/similarity/groups", `{"Minimum":{"sha1":100},"Quorum":1}`).Code)
+	pairs := "/api/v1/similarity/pairs/dhash"
+	require.Equal(t, http.StatusBadRequest, PerformRequestWithBody(app, "POST", pairs, `{"Minimum":101}`).Code)
+	require.Equal(t, http.StatusOK, PerformRequestWithBody(app, "POST", pairs, `{"Minimum":90.6}`).Code)
+	require.Equal(t, http.StatusNotFound, PerformRequestWithBody(app, "POST", pairs, `{"FileUID":"absent"}`).Code)
+	require.Equal(t, http.StatusConflict, PerformRequestWithBody(app, "POST", pairs, `{"Cursor":"invalid"}`).Code)
 	require.Equal(t, http.StatusBadRequest, PerformRequestWithBody(app, "POST", "/api/v1/similarity/scans/unknown", `{"Minimum":90}`).Code)
 	require.Equal(t, http.StatusOK, PerformRequest(app, "DELETE", "/api/v1/similarity/scans/pdq").Code)
 	require.Equal(t, http.StatusOK, PerformRequest(app, "GET", "/api/v1/similarity/stacks").Code)

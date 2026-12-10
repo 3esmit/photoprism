@@ -497,7 +497,13 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 			}
 			if r.Error == "" && in.Data == nil {
 				p := entity.SimilarityPrint{Algorithm: extractor, FileUID: in.UID, Revision: in.Revision, Data: r.Data}
-				if err = db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&p).Error; err != nil {
+				prints := []entity.SimilarityPrint{p}
+				if extractor == "dhash" && in.Kind == "photo" {
+					if code, ok := decodeDHash(r.Data); ok {
+						prints = append(prints, entity.SimilarityPrint{Algorithm: packedDHash, FileUID: in.UID, Revision: packedRevision(version+hashByUID[in.UID], in.Revision), Data: code})
+					}
+				}
+				if err = db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&prints).Error; err != nil {
 					return err
 				}
 			}

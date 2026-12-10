@@ -13,8 +13,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
-	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm/clause"
 
 	"github.com/photoprism/photoprism/internal/config"
@@ -43,10 +44,10 @@ func (q PairQuery) Validate() error {
 }
 
 type PairPage struct {
-	Pairs                             []HashPair
-	Eligible, Indexed, Missing, Stale int
-	SourceReady                       bool
-	Next                              string
+	Pairs                                        []HashPair
+	Eligible, Indexed, Missing, Stale, Verifying int
+	SourceReady                                  bool
+	Next                                         string
 }
 
 func fingerprintVersion() string {
@@ -83,35 +84,54 @@ func decodeDHash(data []byte) ([]byte, bool) {
 	return value, e == nil
 }
 
-// Import legacy signatures once. A derived entry is bound to the engine,
-// indexed content SHA-1 and exact source print revision. It can be discarded.
-func (r hashRow) compact(conf *config.Config, version string) ([]byte, *entity.SimilarityPrint) {
-	if r.Revision == "" || r.FileHash == "" {
-		return nil, nil
+// The cache key covers the indexed bytes, runtime, and scanner's input revision.
+func packedRevision(key, revision string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key+revision)))
+}
+
+type previewCode struct {
+	filename, fileUID, key, revision, binding string
+	value                                     []byte
+}
+
+var checkingPreviews atomic.Bool
+
+// Validate older preview-based signatures once per indexed revision, off the
+// request path. Only one reader walks the originals at a time. A later query
+// can schedule any outstanding rows after a restart or a transient failure.
+func verifyPreviews(conf *config.Config, rows []previewCode) {
+	if len(rows) == 0 || !checkingPreviews.CompareAndSwap(false, true) {
+		return
 	}
-	key := version + r.FileHash
-	if inputRevision(key, "", "") != r.Revision {
-		path, e := fs.SafeJoin(conf.OriginalsPath(), r.FileName)
-		if e != nil {
-			return nil, nil
+	go func() {
+		defer checkingPreviews.Store(false)
+		db := conf.Db()
+		entries := make([]entity.SimilarityPrint, 0, 64)
+		for i, row := range rows {
+			value := row.value
+			path, err := fs.SafeJoin(conf.OriginalsPath(), row.filename)
+			valid := false
+			if err == nil {
+				if file, e := photoprism.NewMediaFile(path); e == nil {
+					if preview, e := file.PreviewImage(); e == nil {
+						valid = inputRevision(row.key, path, preview.FileName()) == row.revision
+					}
+				}
+			}
+			if !valid {
+				// Retry inaccessible or outdated previews after a short cooldown.
+				value = make([]byte, 9)
+				binary.BigEndian.PutUint64(value[1:], uint64(time.Now().Add(5*time.Minute).Unix()))
+			}
+			entries = append(entries, entity.SimilarityPrint{Algorithm: packedDHash, FileUID: row.fileUID, Revision: row.binding, Data: value})
+			if len(entries) == cap(entries) || i == len(rows)-1 {
+				if db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&entries).Error != nil {
+					return
+				}
+				entries = entries[:0]
+			}
 		}
-		mf, e := photoprism.NewMediaFile(path)
-		if e != nil {
-			return nil, nil
-		}
-		preview, e := mf.PreviewImage()
-		if e != nil || inputRevision(key, path, preview.FileName()) != r.Revision {
-			return nil, nil
-		}
-	}
-	if r.PackedRevision == r.Revision && len(r.Packed) == 8 {
-		return r.Packed, nil
-	}
-	value, ok := decodeDHash(r.Data)
-	if !ok {
-		return nil, nil
-	}
-	return value, &entity.SimilarityPrint{Algorithm: packedDHash, FileUID: r.FileUID, Revision: r.Revision, Data: value}
+	}()
 }
 
 var blockCache struct {
@@ -135,32 +155,12 @@ func SearchPairs(ctx context.Context, conf *config.Config, session *entity.Sessi
 	var rows []hashRow
 	err := scope.Joins("LEFT JOIN similarity_prints sp ON sp.file_uid=files.file_uid AND sp.algorithm=?", alg.ID).
 		Joins("LEFT JOIN similarity_prints cp ON cp.file_uid=files.file_uid AND cp.algorithm=?", packedDHash).
-		Select("files.file_uid,photos.photo_uid,files.file_name,files.file_hash,files.file_size,files.file_width,files.file_height,sp.revision,CASE WHEN cp.revision = sp.revision AND LENGTH(cp.data) = 8 THEN NULL ELSE sp.data END AS data,cp.revision AS packed_revision,cp.data AS packed").
+		Select("files.file_uid,photos.photo_uid,files.file_name,files.file_hash,files.file_size,files.file_width,files.file_height,sp.revision,sp.data,cp.revision AS packed_revision,cp.data AS packed").
 		Order("photos.photo_uid,files.file_uid").Scan(&rows).Error
 	if err != nil {
 		return result, err
 	}
 	version := fingerprintVersion()
-	type compactRow struct {
-		value []byte
-		fresh *entity.SimilarityPrint
-	}
-	values := make([]compactRow, len(rows))
-	g, gctx := errgroup.WithContext(ctx)
-	for t := 0; t < min(4, len(rows)); t++ {
-		g.Go(func() error {
-			for i := t; i < len(rows); i += 4 {
-				if e := gctx.Err(); e != nil {
-					return e
-				}
-				values[i].value, values[i].fresh = rows[i].compact(conf, version)
-			}
-			return nil
-		})
-	}
-	if err = g.Wait(); err != nil {
-		return result, err
-	}
 	result.Eligible = len(rows)
 	c := hashCatalog{}
 	digest := sha256.New()
@@ -168,20 +168,41 @@ func SearchPairs(ctx context.Context, conf *config.Config, session *entity.Sessi
 	found := false
 	sourceIndex := -1
 	previous := ""
+	pending := make([]previewCode, 0)
+	now := uint64(time.Now().Unix())
 	for i, r := range rows {
+		if i%256 == 0 && ctx.Err() != nil {
+			return result, ctx.Err()
+		}
 		if r.FileUID == q.FileUID {
 			found = true
 		}
-		if values[i].value == nil {
-			if r.Revision == "" {
-				result.Missing++
-			} else {
-				result.Stale++
-			}
+		if r.Revision == "" {
+			result.Missing++
 			continue
 		}
-		if values[i].fresh != nil {
-			fresh = append(fresh, *values[i].fresh)
+		key := version + r.FileHash
+		binding := packedRevision(key, r.Revision)
+		var value []byte
+		if r.PackedRevision == binding && len(r.Packed) == 8 {
+			value = r.Packed
+		} else {
+			if r.PackedRevision == binding && len(r.Packed) == 9 && binary.BigEndian.Uint64(r.Packed[1:]) > now {
+				result.Stale++
+				continue
+			}
+			var ok bool
+			value, ok = decodeDHash(r.Data)
+			if !ok || r.FileHash == "" {
+				result.Stale++
+				continue
+			}
+			if inputRevision(key, "", "") != r.Revision {
+				pending = append(pending, previewCode{r.FileName, r.FileUID, key, r.Revision, binding, value})
+				result.Verifying++
+				continue
+			}
+			fresh = append(fresh, entity.SimilarityPrint{Algorithm: packedDHash, FileUID: r.FileUID, Revision: binding, Data: value})
 		}
 		if r.PhotoUID != previous {
 			previous = r.PhotoUID
@@ -192,7 +213,7 @@ func SearchPairs(ctx context.Context, conf *config.Config, session *entity.Sessi
 			result.SourceReady = true
 		}
 		c.owners = append(c.owners, len(c.starts)-1)
-		c.codes = append(c.codes, binary.BigEndian.Uint64(values[i].value))
+		c.codes = append(c.codes, binary.BigEndian.Uint64(value))
 		c.files = append(c.files, Item{UID: r.PhotoUID, FileUID: r.FileUID, Name: r.FileName, Kind: "photo", Hash: r.FileHash, Size: r.FileSize, Width: r.FileWidth, Height: r.FileHeight})
 		fmt.Fprintln(digest, r.PhotoUID, r.FileUID, r.FileHash, r.Revision)
 	}
@@ -204,6 +225,7 @@ func SearchPairs(ctx context.Context, conf *config.Config, session *entity.Sessi
 			return result, e
 		}
 	}
+	verifyPreviews(conf, pending)
 	c.starts = append(c.starts, len(c.codes))
 	result.Indexed = len(c.codes)
 	snapshot := hex.EncodeToString(digest.Sum(nil))

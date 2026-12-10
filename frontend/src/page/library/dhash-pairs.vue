@@ -12,6 +12,7 @@
     <template v-if="result">
       <p role="status">{{ $gettext("Indexed files") }}: {{ result.Indexed }} / {{ result.Eligible }}
         <span v-if="result.Missing"> · {{ $gettext("Missing signatures") }}: {{ result.Missing }}</span>
+        <span v-if="result.Verifying"> · {{ $gettext("Verifying saved preview signatures") }}: {{ result.Verifying }}</span>
         <span v-if="result.Stale"> · {{ $gettext("Outdated or invalid signatures") }}: {{ result.Stale }}</span>
       </p>
       <p v-if="!result.SourceReady">{{ $gettext("The selected file has no current dHash signature.") }}</p>
