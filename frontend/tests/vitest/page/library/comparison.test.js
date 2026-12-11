@@ -6,10 +6,10 @@ import Pairs from "page/library/photo-pairs.vue";
 import api from "common/api";
 
 describe("Similarity review", () => {
-  it("submits the complete group search and the displayed quorum", async () => {
-    const filter={Minimum:{sha1:100},Maximum:{sha1:100},Offset:25,Count:25,Quorum:1};
+  it("uses the applied search quorum for bulk stacking", async () => {
+    const filter={Minimum:{sha1:100,pdq:90},Maximum:{sha1:100,pdq:99},Offset:25,Count:25,Quorum:2};
     const post=vi.spyOn(api,"post").mockResolvedValueOnce({data:{Groups:40,Added:80,Skipped:0}});
-    const vm={busy:false,filter,quorum:2,preview:false,refresh:vi.fn(),failure:vi.fn()};
+    const vm={busy:false,filter,quorum:1,preview:false,refresh:vi.fn(),failure:vi.fn()};
     await Groups.methods.stackAll.call(vm);
     expect(post).toHaveBeenCalledWith("similarity/stacks/all",{Filter:filter,Confirmations:2});
     expect(vm.bulkResult.Groups).toBe(40);

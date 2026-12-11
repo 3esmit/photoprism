@@ -76,7 +76,10 @@
         </v-autocomplete>
       </v-col>
       <v-col cols="12" sm="6" lg="2"><v-select v-model="order" :items="sorts" item-title="title" :label="$gettext('Sort Order')" hide-details /></v-col>
-      <v-col cols="12" sm="6" lg="3"><v-number-input v-model="quorum" :min="1" :max="Math.max(1, selected.length)" :label="$gettext('Confirmations to Stack')" hide-details /></v-col>
+      <v-col cols="12" sm="6" lg="3">
+        <v-select v-model="quorum" :items="quorumOptions" :disabled="!selected.length"
+          :label="$gettext('Required Confirmations')" hide-details />
+      </v-col>
       <v-col cols="12" sm="4"><stack-filter v-model="stackMode" /></v-col>
       <v-col cols="auto"><v-checkbox v-model="includeIgnored" :label="$gettext('Include ignored results')" density="compact" hide-details /></v-col>
       <v-col v-for="id in selected" :key="id" cols="12" md="6" lg="4">
@@ -91,7 +94,7 @@
       </v-col>
     </v-row>
     <similarity-batch v-if="!saved && !$config.deny('photos','update')" :count="checkedGroups.length" :total="groups.length"
-      :payload="{ Filter: filter, Confirmations: quorum, Versions: checkedGroups.map(group => group.Version) }" :disabled="busy"
+      :payload="{ Filter: filter, Confirmations: filter?.Quorum, Versions: checkedGroups.map(group => group.Version) }" :disabled="busy"
       @select-all="checkAllGroups" @done="finishBatch" />
     <v-alert v-if="distinctResult" type="success" density="compact" closable @click:close="distinctResult = null">
       {{ $gettext("Pairs marked distinct") }} {{ distinctResult.DistinctCount }} · {{ $gettext("Stacks saved") }} {{ distinctResult.StackCount }}
@@ -121,7 +124,7 @@
         <input v-if="!saved && !$config.deny('photos','update')" type="checkbox" :checked="selectedFindings.includes(group.Version)"
           :aria-label="$gettext('Select result') + ' · ' + group.Center.Name" @change="checkGroup(group, $event.target.checked)" />
         <similarity-compare :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
-          :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: quorum } : null"
+          :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: filter.Quorum } : null"
           :previous-finding="index > 0 || page > 1" :next-finding="index + 1 < groups.length || page * count < total"
           @navigate="moveComparison(index, $event)" @reviewed="finishComparison(group, index, $event)" />
         <span class="text-wrap">{{ group.Center.Name }}</span>
@@ -275,6 +278,9 @@ export default {
         };
       });
     },
+    quorumOptions() {
+      return this.selected.map((_, index) => index + 1);
+    },
     // stackable excludes exact copies already represented by their library item.
     stackable() {
       return this.groups.filter(group => !group.Stacked && group.Members.some(member => !member.Copy)
@@ -400,7 +406,7 @@ export default {
       this.busy=true;
       this.error="";
       try {
-        const { data } = await api.post("similarity/stacks/all", { Filter:this.filter, Confirmations:this.quorum });
+        const { data } = await api.post("similarity/stacks/all", { Filter:this.filter, Confirmations:this.filter.Quorum });
         await this.refresh(this.preview);
         this.bulkResult=data;
       } catch (err) {
@@ -422,7 +428,7 @@ export default {
       if (group.Stacked) {
         return [];
       }
-      return group.Members.filter(m => !m.Copy && m.Evidence?.length >= this.quorum && !m.Evidence.some(e => e.Algorithm.endsWith("-photo-in-video")));
+      return group.Members.filter(m => !m.Copy && m.Evidence?.length >= (this.filter?.Quorum ?? this.quorum) && !m.Evidence.some(e => e.Algorithm.endsWith("-photo-in-video")));
     },
     reviewStack(group) {
       const items=[group.Center,...this.eligibleMembers(group)];
@@ -436,7 +442,7 @@ export default {
       }
       this.busy = true;
       try {
-        await api.post("similarity/stacks", { Filter:this.filter, Versions:[group.Version], Preferred:{[group.Version]:this.chosenDefault}, Confirmations:this.quorum });
+        await api.post("similarity/stacks", { Filter:this.filter, Versions:[group.Version], Preferred:{[group.Version]:this.chosenDefault}, Confirmations:this.filter.Quorum });
         this.chosenGroup=null; await this.refresh(this.preview);
       } catch (err) {
         this.chosenGroup=null;this.failure(err);
@@ -562,7 +568,7 @@ export default {
         }
       }
     },
-    // refresh searches for groups or previews groups meeting the stacking quorum.
+    // Both the search and the stack preview use the same minimum number of confirmations.
     async refresh(preview, keepPage = false) {
       if (this.disposed || !this.selected.length || !this.algorithms.length) {
         return;
@@ -574,7 +580,7 @@ export default {
       const filter = {
         Minimum: Object.fromEntries(this.selected.map(id => [id, this.threshold(id)])),
         Maximum: Object.fromEntries(this.selected.map(id => [id,id === "sha1" ? 100 : this.searchMaximum[id] ?? 100])),
-        Stack: this.stackMode, IncludeIgnored: this.includeIgnored, Quorum: preview ? this.quorum : 1,
+        Stack: this.stackMode, IncludeIgnored: this.includeIgnored, Quorum: this.quorum,
         Kind: this.kind === "photo-in-video" ? "all" : this.kind,
         Order: this.order,
         Offset: (this.page - 1) * this.count,
