@@ -115,6 +115,7 @@
     </v-alert>
     <v-alert v-if="bulkResult" type="success" density="compact" closable class="mt-4">
       {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
+      <span v-if="bulkResult.TextReview"> · {{ $gettext("Review image text") }} {{ bulkResult.TextReview }}</span>
     </v-alert>
     <v-btn v-if="searched && !saved && canStack && total > 0" class="mt-4" :disabled="busy || stackMode === 'stacked'" color="primary" @click="bulkDialog = true">{{ $gettext("Stack all") }}</v-btn>
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />

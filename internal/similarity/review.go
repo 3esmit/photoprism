@@ -38,6 +38,7 @@ type ReviewRequest struct {
 }
 
 type ReviewResult struct {
+	Text                                             *TextReview `json:",omitempty"`
 	Eligible, Selected                               []string
 	Default, Reason, Revision                        string
 	CanStack, CanSequence, CanDistinct, CanPartition bool
@@ -140,7 +141,7 @@ func inferReview(captures []reviewCapture, perceptual bool) (action, reason stri
 }
 
 func saveReviewedStack(tx *gorm.DB, session *entity.Session, items []Item, preferred string, centers map[string]string) error {
-	plan := bulkPlan{centers: centers, claimed: make(map[string]bool)}
+	plan := bulkPlan{reviewed: true, centers: centers, claimed: make(map[string]bool)}
 	plan.add(items[0], items[1:])
 	if len(plan.groups) != 1 || len(plan.groups[0].Members) != len(items)-1 {
 		return errors.New("the selection joins different stacks")
@@ -198,8 +199,21 @@ func reviewFindingForPhotoPair(p PhotoPair, centers map[string]string) reviewFin
 }
 
 func ReviewFinding(ctx context.Context, conf *config.Config, session *entity.Session, request ReviewRequest, allowAlbum bool) (result ReviewResult, album *entity.Album, err error) {
+	var selected []Item
+	defer func() {
+		if err == nil && request.Action == "" && request.Parts == nil {
+			result.checkText(ctx, selected, true)
+		}
+	}()
 	run := func(tx *gorm.DB, finding reviewFinding) error {
-		result, album, err = applyFinding(tx, session, request, finding, allowAlbum)
+		result, album, err = applyFinding(tx, session, request, finding, allowAlbum, request.Action == "")
+		if request.Action == "" {
+			for _, item := range finding.items {
+				if slices.Contains(result.Selected, item.UID) {
+					selected = append(selected, item)
+				}
+			}
+		}
 		return err
 	}
 	if request.Pair != nil && request.Filter == nil {
@@ -233,7 +247,7 @@ func ReviewFinding(ctx context.Context, conf *config.Config, session *entity.Ses
 	return
 }
 
-func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, finding reviewFinding, allowAlbum bool) (result ReviewResult, album *entity.Album, err error) {
+func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, finding reviewFinding, allowAlbum, deferText bool) (result ReviewResult, album *entity.Album, err error) {
 	if request.Parts != nil {
 		result, err = reviewPartition(tx, session, request, finding)
 		return result, nil, err
@@ -290,6 +304,9 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 	}
 	raw, _ := json.Marshal([]any{finding.version, result.Selected, captures, result.Default, result.Reason, result.CanStack, result.CanSequence, result.CanDistinct})
 	result.Revision = fmt.Sprintf("%x", sha256.Sum256(raw))
+	if !deferText {
+		result.checkText(tx.Statement.Context, items, false)
+	}
 	if request.Action == "" {
 		return result, nil, nil
 	}
@@ -298,6 +315,9 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 	}
 	action := request.Action
 	if action == "default" {
+		if result.Default == "review" {
+			return result, nil, errTextReview
+		}
 		action = result.Default
 	}
 	switch action {

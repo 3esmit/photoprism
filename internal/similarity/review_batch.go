@@ -59,11 +59,14 @@ func ReviewBatch(ctx context.Context, conf *config.Config, session *entity.Sessi
 		}
 	}
 	apply := func(tx *gorm.DB, finding reviewFinding) (*entity.Album, error) {
-		preview, _, err := applyFinding(tx, session, ReviewRequest{}, finding, allowAlbum)
+		preview, _, err := applyFinding(tx, session, ReviewRequest{}, finding, allowAlbum, false)
 		if err != nil {
 			return nil, err
 		}
-		_, album, err := applyFinding(tx, session, ReviewRequest{Action: request.Action, Revision: preview.Revision}, finding, allowAlbum)
+		if preview.Text != nil && preview.Text.needsReview() && (request.Action == reviewStack || request.Action == reviewSequence) {
+			return nil, errTextReview
+		}
+		_, album, err := applyFinding(tx, session, ReviewRequest{Action: request.Action, Revision: preview.Revision}, finding, allowAlbum, false)
 		return album, err
 	}
 	if request.Filter == nil {

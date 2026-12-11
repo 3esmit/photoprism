@@ -72,6 +72,22 @@ func TestReviewFindingKeepsExcludedFilesAndScopesDecisions(t *testing.T) {
 	request := ReviewRequest{Version: page.Groups[0].Version, Confirmations: 1, Filter: &filter,
 		Selected: []string{files[0].PhotoUID, files[1].PhotoUID}}
 	ctx := context.Background()
+	t.Run("unreadable text requires an individual decision", func(t *testing.T) {
+		scoped := WithTextReview(ctx, conf)
+		r, _, err := ReviewFinding(scoped, conf, nil, request, true)
+		require.NoError(t, err)
+		require.Equal(t, "review", r.Default)
+		mutation := request
+		mutation.Action, mutation.Revision = "default", r.Revision
+		_, _, err = ReviewFinding(scoped, conf, nil, mutation, true)
+		require.ErrorIs(t, err, errTextReview)
+		for _, action := range []string{reviewStack, reviewSequence} {
+			b, _, err := ReviewBatch(scoped, conf, nil, BatchReviewRequest{Action: action, Filter: &filter, Confirmations: 1, Versions: []string{request.Version}}, true)
+			require.NoError(t, err)
+			require.Zero(t, b.Applied)
+			require.Equal(t, 1, b.Skipped)
+		}
+	})
 	preview, _, err := ReviewFinding(ctx, conf, nil, request, true)
 	require.NoError(t, err)
 	require.Equal(t, reviewSequence, preview.Default)

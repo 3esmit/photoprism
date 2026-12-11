@@ -70,10 +70,16 @@
         </div>
         <div class="review-controls">
           <p v-if="reviewPlan" class="text-body-2">{{ $gettext("Suggested action") }} · {{ actionName(reviewPlan.Default) }}. {{ reviewReason(reviewPlan.Reason) }}</p>
+          <div v-if="reviewPlan?.Text" class="text-body-2" role="status">
+            <strong>OCR · {{ textStatus(reviewPlan.Text.State) }}</strong>
+            <span v-if="reviewPlan.Text.Score != null"> · {{ reviewPlan.Text.Score }}%</span>
+            <div v-if="reviewPlan.Text.LeftText">{{ reviewPlan.Text.Left }} · {{ reviewPlan.Text.LeftText }}</div>
+            <div v-if="reviewPlan.Text.RightText">{{ reviewPlan.Text.Right }} · {{ reviewPlan.Text.RightText }}</div>
+          </div>
           <p v-if="reviewError" role="alert" class="text-body-2 text-error">{{ reviewError }}</p>
           <v-progress-linear v-if="reviewLoading || applying" indeterminate class="my-2" />
           <div v-if="reviewPlan" class="d-flex flex-wrap ga-2 mt-2">
-            <v-btn color="primary" variant="flat" :disabled="reviewLoading || applying" @click="applyReview('default')">
+            <v-btn color="primary" variant="flat" :disabled="reviewLoading || applying || reviewPlan.Default === 'review'" @click="applyReview('default')">
               {{ $gettext("Apply default") }} ({{ actionName(reviewPlan.Default) }})
             </v-btn>
             <v-btn :disabled="reviewLoading || applying || !reviewPlan.CanStack" @click="applyReview('stack')">{{ $gettext("Apply stacking") }}</v-btn>
@@ -136,14 +142,26 @@ export default {
     this.close();
   },
   methods: {
+    textStatus(state) {
+      switch (state) {
+        case "different": return this.$gettext("Different text detected");
+        case "no_text": return this.$gettext("No text detected");
+        case "consistent": return this.$gettext("Recognized text agrees");
+        case "uncertain": return this.$gettext("Text recognition is uncertain");
+        case "pending": return this.$gettext("Text recognition pending");
+        default: return this.$gettext("Text recognition unavailable");
+      }
+    },
     actionName(action) {
       switch (action) {
+        case "review": return this.$gettext("Review image text");
         case "sequence": return this.$gettext("Create a sequence");
         case "stack": return this.$gettext("Stack");
         default: return this.$gettext("Ignore");
       }
     },
     reviewReason(reason) {
+      if (reason?.startsWith("ocr_")) return this.$gettext("Compare the selected photos before choosing an action.");
       switch (reason) {
         case "burst": return this.$gettext("Same camera, dimensions and capture settings within a short interval.");
         case "no_perceptual_match": return this.$gettext("The selection has no confirmed perceptual match.");
@@ -165,7 +183,7 @@ export default {
       this.reviewLoading = true;
       this.reviewError = "";
       try {
-        const { data } = await api.post("similarity/review", { ...this.review, Selected: selection }, { signal: controller.signal });
+        const { data } = await api.post("similarity/review", { ...this.review, Selected: selection }, { signal: controller.signal, timeout: 0 });
         if (!controller.signal.aborted) {
           this.reviewPlan = data;
           this.selected = data.Selected;

@@ -22,6 +22,7 @@ func Similarity(router *gin.RouterGroup) {
 			AbortFeatureDisabled(c)
 			return
 		}
+		c.Request = c.Request.WithContext(similarity.WithTextReview(c.Request.Context(), get.Config()))
 		c.Header("Cache-Control", "no-store")
 		c.Next()
 	})

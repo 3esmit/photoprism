@@ -6360,3 +6360,27 @@ msgstr "O arquivo selecionado ainda não tem assinaturas válidas suficientes pa
 
 msgid "Mean Similarity"
 msgstr "Similaridade média"
+
+msgid "Review image text"
+msgstr "Revisar texto das imagens"
+
+msgid "Different text detected"
+msgstr "Os textos reconhecidos diferem"
+
+msgid "No text detected"
+msgstr "Nenhum texto detectado"
+
+msgid "Recognized text agrees"
+msgstr "Os textos reconhecidos concordam"
+
+msgid "Text recognition is uncertain"
+msgstr "Leitura do texto inconclusiva"
+
+msgid "Text recognition pending"
+msgstr "Leitura do texto pendente"
+
+msgid "Text recognition unavailable"
+msgstr "Leitura do texto indisponível"
+
+msgid "Compare the selected photos before choosing an action."
+msgstr "Compare as fotos selecionadas antes de escolher uma ação."

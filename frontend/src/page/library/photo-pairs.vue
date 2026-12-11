@@ -42,6 +42,7 @@
     </v-alert>
     <v-alert v-if="bulkResult" type="success" density="compact" closable>
       {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
+      <span v-if="bulkResult.TextReview"> · {{ $gettext("Review image text") }} {{ bulkResult.TextReview }}</span>
     </v-alert>
     <template v-if="result">
       <section v-if="result.Coverage" class="my-3" :aria-label="$gettext('Signature Coverage')">
