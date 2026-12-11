@@ -3,7 +3,7 @@
     <v-form :disabled="saving" @submit.prevent="search('')">
       <v-row density="compact">
         <v-col cols="12" md="4">
-          <v-autocomplete v-model="selected" :items="photoAlgorithms" item-value="ID" item-title="ID"
+          <v-autocomplete v-model="selected" :items="photoAlgorithms" :loading="!ready" :no-data-text="$gettext('No algorithms with searchable data')" item-value="ID" item-title="ID"
             :label="$gettext('Search Algorithms')" multiple chips closable-chips clearable hide-details />
         </v-col>
         <v-col cols="12" sm="6" md="2">
@@ -15,11 +15,11 @@
         <v-col cols="12" md="3">
           <v-text-field v-model.trim="fileUID" :label="$gettext('File UID (optional)')" clearable hide-details />
         </v-col>
-        <v-col v-for="id in selected" :key="id" cols="12" sm="6" lg="4">
+        <v-col v-for="id in selected.filter(id => photoAlgorithms.some(a => a.ID === id))" :key="id" cols="12" sm="6" lg="4">
           <score-range :label="id" :model-value="range(id)" @update:model-value="ranges[id] = $event" />
         </v-col>
         <v-col class="d-flex align-center ga-2">
-          <v-btn type="submit" :disabled="!selected.length || busy">{{ $gettext("Search") }}</v-btn>
+          <v-btn type="submit" :disabled="!ready || !selected.length || busy">{{ $gettext("Search") }}</v-btn>
           <v-btn v-if="request" @click="cancel">{{ $gettext("Cancel Search") }}</v-btn>
         </v-col>
       </v-row>
@@ -134,13 +134,15 @@ function requestID() {
 export default {
   name: "PhotoPairs",
   components: { ReviewSuggestion, SimilarityBatch, ScoreRange, StackFilter, SimilarityCompare },
+  emits: ["source-change"],
   props: {
+    ready: { type: Boolean, required: true },
     source: { type: String, default: "" },
     algorithms: { type: Array, required: true },
   },
   data() {
     return {
-      selected: ["dhash"], ranges: { dhash: [90, 100] }, quorum: 1, stackMode: "all", fileUID: this.source,
+      initialSearch: true, selected: ["dhash"], ranges: { dhash: [90, 100] }, quorum: 1, stackMode: "all", fileUID: this.source,
       result: null, applied: null, cursor: "", history: [], error: "", request: null, progress: null, timer: null,
       chosen: null, includeIgnored: false, selectedFindings: [], distinctResult: null, reviewAlbum: "", preferred: "", bulkDialog: false, bulkResult: null, saving: false, disposed: false,
     };
@@ -149,6 +151,7 @@ export default {
     photoAlgorithms() {
       return this.algorithms.filter(a => a.Kind === "image");
     },
+    availableKey() { return this.ready ? JSON.stringify(this.photoAlgorithms.map(a => a.ID)) : ""; },
     quorumOptions() {
       return this.selected.map((_, i) => i + 1);
     },
@@ -173,19 +176,33 @@ export default {
     },
   },
   watch: {
+    fileUID(value) { this.$emit("source-change", value || ""); },
+    source(value) { this.fileUID = value; },
+    availableKey() { this.syncOptions(); },
     selected() {
       this.quorum = Math.max(1, Math.min(this.quorum, this.selected.length));
     },
     filter: "reset",
   },
   mounted() {
-    this.search("");
+    this.syncOptions();
   },
   beforeUnmount() {
     this.disposed = true;
     this.cancel();
   },
   methods: {
+    syncOptions() {
+      if (!this.ready) return;
+      const ids = this.photoAlgorithms.map(a => a.ID);
+      const selected = this.selected.filter(id => ids.includes(id));
+      if ((this.initialSearch || this.selected.length) && !selected.length && ids.length) selected.push(ids[0]);
+      if (JSON.stringify(selected) !== JSON.stringify(this.selected)) this.selected = selected;
+      if (this.initialSearch && selected.length) {
+        this.initialSearch = false;
+        this.$nextTick(() => this.search(""));
+      }
+    },
     checkPair(pair, checked) {
       this.selectedFindings = checked ? [...this.selectedFindings, pair.Version] : this.selectedFindings.filter(version => version !== pair.Version);
     },
@@ -359,7 +376,7 @@ export default {
       }, 1500);
     },
     async search(cursor, move = "") {
-      if (!this.selected.length || this.disposed) {
+      if (!this.ready || !this.selected.length || this.disposed) {
         return;
       }
       this.cancel();

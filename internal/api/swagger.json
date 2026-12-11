@@ -13962,6 +13962,61 @@
                 ]
             }
         },
+        "/api/v1/similarity/algorithms": {
+            "get": {
+                "operationId": "SimilaritySearchAlgorithms",
+                "parameters": [
+                    {
+                        "description": "Search view",
+                        "enum": [
+                            "groups",
+                            "photos"
+                        ],
+                        "in": "query",
+                        "name": "view",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Media classification for groups",
+                        "enum": [
+                            "all",
+                            "photo",
+                            "audio",
+                            "video",
+                            "photo-in-video"
+                        ],
+                        "in": "query",
+                        "name": "kind",
+                        "type": "string"
+                    },
+                    {
+                        "description": "Source file UID for direct photo pairs",
+                        "in": "query",
+                        "name": "file",
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "items": {
+                                "type": "string"
+                            },
+                            "type": "array"
+                        }
+                    }
+                },
+                "summary": "Lists algorithms with searchable similarity data",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
         "/api/v1/similarity/groups": {
             "post": {
                 "consumes": [

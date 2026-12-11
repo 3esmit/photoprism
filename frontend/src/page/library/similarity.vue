@@ -4,7 +4,7 @@
       <v-btn value="groups">{{ $gettext("Groups") }}</v-btn>
       <v-btn value="pairs" @click="pairSource = ''">{{ $gettext("Photo Pairs") }}</v-btn>
     </v-btn-toggle>
-    <photo-pairs v-if="view === 'pairs'" :source="pairSource" :algorithms="algorithms" />
+    <photo-pairs v-if="view === 'pairs'" :source="pairSource" :algorithms="searchAlgorithms" :ready="availabilityReady" @source-change="pairSource = $event" />
     <template v-else>
     <v-expansion-panels class="mb-4">
       <v-expansion-panel :title="$gettext('Scans and Thresholds')">
@@ -26,11 +26,12 @@
                     <v-checkbox
                       :model-value="group.allSelected"
                       :indeterminate="group.someSelected && !group.allSelected"
-                      :disabled="!group.selectable.length"
+                      v-if="group.selectable.length"
                       :label="group.id"
                       hide-details
                       @update:model-value="selectGroup(group, $event)"
                     />
+                    <span v-else>{{ group.id }}</span>
                   </div>
                 </th>
               </tr>
@@ -39,7 +40,8 @@
                   <td>
                     <div class="d-flex align-center" :class="{ 'ps-6': group.children.length > 1 }">
                       <v-icon v-if="group.children.length > 1" icon="mdi-subdirectory-arrow-right" size="small" class="me-2" aria-hidden="true" />
-                      <v-checkbox v-model="selected" :value="a.ID" :label="algorithmTitle(a.ID)" :disabled="!searchAlgorithmIds.has(a.ID)" hide-details />
+                      <v-checkbox v-model="selected" :value="a.ID" :label="algorithmTitle(a.ID)" v-if="searchAlgorithmIds.has(a.ID)" hide-details />
+                      <span v-else>{{ algorithmTitle(a.ID) }}</span>
                     </div>
                   </td>
                   <td><span v-if="a.ID === 'sha1'">100%</span><v-number-input v-else v-model="minimum[a.ID]" :min="0" :max="100" :precision="1" control-variant="hidden" suffix="%" hide-details /></td>
@@ -61,7 +63,7 @@
       <v-col cols="12" sm="6" lg="5">
         <v-autocomplete
           v-model="selected"
-          :items="searchAlgorithms"
+          :items="searchAlgorithms" :loading="!!availabilityRequest" :no-data-text="$gettext('No algorithms with searchable data')"
           item-value="ID"
           :item-title="a => algorithmTitle(a.ID)"
           :label="$gettext('Search Algorithms')"
@@ -82,15 +84,15 @@
       </v-col>
       <v-col cols="12" sm="4"><stack-filter v-model="stackMode" /></v-col>
       <v-col cols="auto"><v-checkbox v-model="includeIgnored" :label="$gettext('Include ignored results')" density="compact" hide-details /></v-col>
-      <v-col v-for="id in selected" :key="id" cols="12" md="6" lg="4">
+      <v-col v-for="id in selected.filter(id => searchAlgorithmIds.has(id))" :key="id" cols="12" md="6" lg="4">
         <div v-if="id === 'sha1'" class="pa-2">SHA-1 · 100%</div>
         <score-range v-else :label="algorithmTitle(id)" :model-value="[threshold(id), searchMaximum[id] ?? 100]"
           @update:model-value="setRange(id,$event)" />
       </v-col>
       <v-col class="d-flex align-center ga-2 flex-wrap">
-        <v-btn :disabled="!selected.length || busy" @click="refresh(false)">{{ $gettext("Search") }}</v-btn>
+        <v-btn :disabled="!availabilityReady || !selected.length || busy" @click="refresh(false)">{{ $gettext("Search") }}</v-btn>
         <v-btn :disabled="busy" @click="showSaved(false)">{{ $gettext("Saved Stacks") }}</v-btn>
-        <v-btn v-if="canStack" :disabled="!selected.length || busy" @click="refresh(true)">{{ $gettext("Preview Stacks") }}</v-btn>
+        <v-btn v-if="canStack" :disabled="!availabilityReady || !selected.length || busy" @click="refresh(true)">{{ $gettext("Preview Stacks") }}</v-btn>
       </v-col>
     </v-row>
     <similarity-batch v-if="!saved && !$config.deny('photos','update')" :count="checkedGroups.length" :total="groups.length"
@@ -216,7 +218,7 @@ export default {
   components: { ReviewSuggestion, SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
   data() {
     return {
-      algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
+      algorithms: [], availableIds: [], restoreGroupSelection: false, loadedScope: "", availabilityRequest: null, nextAvailability: 0, availabilityTimer: null, jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
       partial: [], includeIgnored: false, selectedFindings: [], distinctResult: null, reviewAlbum: "", windowsShortcuts: false, chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
@@ -238,20 +240,13 @@ export default {
   computed: {
     // searchAlgorithms lists the scans that can produce results in this classification.
     searchAlgorithms() {
-      return this.algorithms.filter(a => {
-        switch (this.kind) {
-          case "photo":
-            return ["image", "file", "text"].includes(a.Kind);
-          case "video":
-            return a.ID === "sha1" || a.Kind === "video" || ["chromaprint", "audfprint", "bark"].includes(a.ID);
-          case "audio":
-            return a.ID === "sha1" || a.Kind === "audio";
-          case "photo-in-video":
-            return a.Kind === "photo-in-video";
-          default:
-            return true;
-        }
-      });
+      return this.availabilityReady ? this.algorithms.filter(a => this.availableIds.includes(a.ID)) : [];
+    },
+    availabilityScope() {
+      return this.view === "pairs" ? "photos/" + this.pairSource : "groups/" + this.kind;
+    },
+    availabilityReady() {
+      return this.loadedScope === this.availabilityScope;
     },
     searchAlgorithmIds() {
       return new Set(this.searchAlgorithms.map(a => a.ID));
@@ -306,7 +301,7 @@ export default {
   watch: {
     // kind restores the previous search choices for this classification.
     kind(current, previous) {
-      this.selectionByKind[previous] = [...this.selected];
+      if (this.loadedScope === "groups/" + previous) this.selectionByKind[previous] = [...this.selected];
       const choices = this.selectionByKind[current] ?? {
         all: ["sha1", "pdq"],
         photo: ["sha1", "pdq"],
@@ -314,7 +309,17 @@ export default {
         audio: ["sha1", "chromaprint"],
         "photo-in-video": ["pdq-photo-in-video"],
       }[current] ?? [];
-      this.selected = choices.filter(id => this.searchAlgorithmIds.has(id));
+      this.selectionByKind[current] = choices;
+      this.restoreGroupSelection = true;
+      this.selected = [];
+    },
+    view(current, previous) {
+      if (previous === "groups") this.selectionByKind[this.kind] = [...this.selected];
+    },
+    availabilityScope() {
+      this.availabilityRequest?.abort();
+      clearTimeout(this.availabilityTimer);
+      this.availabilityTimer = setTimeout(() => this.loadAvailability(), 200);
     },
     // options discards the previous filter and any outstanding response.
     options() {
@@ -338,6 +343,8 @@ export default {
   },
   async mounted() {
     await this.status(true);
+    await this.loadAvailability();
+    await this.$nextTick();
     await this.refresh(false);
     if (!this.disposed) {
       this.timer = setInterval(() => this.status(false), 3000);
@@ -347,8 +354,36 @@ export default {
     this.disposed = true;
     this.revision++;
     clearInterval(this.timer);
+    clearTimeout(this.availabilityTimer);
+    this.availabilityRequest?.abort();
   },
   methods: {
+    async loadAvailability() {
+      const scope = this.availabilityScope;
+      this.availabilityRequest?.abort();
+      const request = new AbortController();
+      this.availabilityRequest = request;
+      this.nextAvailability = Date.now() + 60000;
+      const params = this.view === "pairs" ? { view: "photos", file: this.pairSource } : { view: "groups", kind: this.kind };
+      try {
+        const { data } = await api.get("similarity/algorithms", { params, signal: request.signal });
+        if (request.signal.aborted || this.disposed || scope !== this.availabilityScope) return;
+        const changedScope = this.loadedScope !== scope;
+        this.loadedScope = scope;
+        this.availableIds = data;
+        if (this.view === "groups") {
+          const choices = changedScope || this.restoreGroupSelection ? (this.selectionByKind[this.kind] ?? this.selected) : this.selected;
+          this.restoreGroupSelection = false;
+          const selected = choices.filter(id => data.includes(id));
+          if (choices.length && !selected.length && this.searchAlgorithms.length) selected.push(this.searchAlgorithms[0].ID);
+          if (JSON.stringify(selected) !== JSON.stringify(this.selected)) this.selected = selected;
+        }
+      } catch (err) {
+        if (!request.signal.aborted) { this.loadedScope = ""; this.nextAvailability = Date.now() + 5000; this.failure(err); }
+      } finally {
+        if (this.availabilityRequest === request) this.availabilityRequest = null;
+      }
+    },
     checkGroup(group, checked) {
       this.selectedFindings = checked ? [...this.selectedFindings, group.Version] : this.selectedFindings.filter(version => version !== group.Version);
     },
@@ -510,8 +545,9 @@ export default {
             this.minimum[algorithm.ID] = setting?.Minimum ?? algorithm.Minimum;
             this.incremental[algorithm.ID] = setting?.Incremental ?? false;
           }
-        } else if (finished && this.searched && !this.saved) {
-          await this.refresh(this.preview, true);
+        } else {
+          if ((finished || Date.now() >= this.nextAvailability) && !this.availabilityRequest) await this.loadAvailability();
+          if (finished && this.view === "groups" && this.searched && !this.saved) await this.refresh(this.preview, true);
         }
       } catch (err) {
         this.failure(err);
@@ -575,7 +611,7 @@ export default {
     },
     // Both the search and the stack preview use the same minimum number of confirmations.
     async refresh(preview, keepPage = false) {
-      if (this.disposed || !this.selected.length || !this.algorithms.length) {
+      if (this.disposed || !this.availabilityReady || this.view !== "groups" || !this.selected.length || !this.algorithms.length) {
         return;
       }
       if (!keepPage) {

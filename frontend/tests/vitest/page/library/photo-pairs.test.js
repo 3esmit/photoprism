@@ -17,7 +17,7 @@ let wrapper;
 
 function panel(source = "file1") {
   wrapper = shallowMount({ ...PhotoPairs, render: () => null }, {
-    props: { source, algorithms },
+    props: { source, algorithms, ready: true },
     global: { mocks: { $config: { deny: () => false } } },
   });
   return wrapper.vm;
@@ -30,17 +30,30 @@ describe("Photo pairs", () => {
     vi.restoreAllMocks();
   });
 
-  it("defaults to one dHash vote and only lists algorithms for visual photo signatures", () => {
+  it("defaults to one dHash vote and only lists algorithms for visual photo signatures", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: page });
     const vm = panel("");
+    await nextTick();
     expect(vm.photoAlgorithms.map(a => a.ID)).toEqual(["dhash", "pdq", "crop"]);
     expect(post.mock.calls[0][0]).toBe(endpoint);
     expect(post.mock.calls[0][1]).toMatchObject({ Algorithms: ["dhash"], Quorum: 1, Minimum: { dhash: 90 }, Maximum: { dhash: 100 }, FileUID: "" });
   });
 
+  it("drops a selection whose signatures are no longer available", async () => {
+    vi.spyOn(api, "post").mockResolvedValue({ data: page });
+    const vm = panel("");
+    await nextTick();
+    await wrapper.setData({ selected: ["pdq", "dhash"], quorum: 2 });
+    await wrapper.setProps({ algorithms: [algorithms[0]] });
+    expect(vm.selected).toEqual(["dhash"]);
+    expect(vm.quorum).toBe(1);
+    await wrapper.setProps({ algorithms: [] });
+    expect(vm.filter.Algorithms).toEqual([]);
+  });
   it("keeps the source file, ranges and quorum when paging, and resets after any filter change", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: page });
     const vm = panel();
+    await nextTick();
     await wrapper.setData({ selected: ["dhash", "pdq", "crop"], quorum: 2, ranges: { dhash: [90.6, 99.2], pdq: [88, 97] }, stackMode: "unstacked" });
     await vm.search("");
     await vm.search("second", "next");
@@ -78,6 +91,7 @@ describe("Photo pairs", () => {
     }));
     const get = vi.spyOn(api, "get").mockResolvedValue({ data: { Processed: 23, Total: 150 } });
     const vm = panel();
+    await nextTick();
     const [, { RequestID }, { signal }] = post.mock.calls[0];
     await vi.advanceTimersByTimeAsync(1500);
     expect(get).toHaveBeenCalledWith(endpoint + "/progress/" + RequestID, expect.objectContaining({ signal }));
@@ -96,6 +110,7 @@ describe("Photo pairs", () => {
   it("stacks the reviewed file pair with the same filters, revision and preferred photo", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: page });
     const vm = panel();
+    await nextTick();
     const pair = {
       Left: { FileUID: "f1", UID: "p1", Hash: "aa", Width: 500, Height: 300, Size: 1000 },
       Right: { FileUID: "f2", UID: "p2", Hash: "bb", Width: 600, Height: 400, Size: 900 },
@@ -119,6 +134,7 @@ describe("Photo pairs", () => {
   it("clears stale or hidden results on permission and cursor changes", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: { ...page, Coverage: { pdq: { Indexed: 8, Eligible: 9, Stale: 1 } } } });
     const vm = panel();
+    await nextTick();
     await vm.search("");
     expect(vm.partialCoverage).toBe(true);
     post.mockRejectedValueOnce({ response: { status: 403, data: { error: "denied" } } });

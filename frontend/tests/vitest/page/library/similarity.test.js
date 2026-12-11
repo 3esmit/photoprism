@@ -6,10 +6,12 @@ import Similarity from "page/library/similarity.vue";
 function context() {
   const vm = { $gettext: (s) => s, $config: { deny: () => false } };
   Object.assign(vm, Similarity.data.call(vm), Similarity.methods);
-  for (const name of ["searchAlgorithms", "searchAlgorithmIds", "algorithmGroups", "photoVariantIds"]) {
+  for (const name of ["availabilityScope","availabilityReady","searchAlgorithms", "searchAlgorithmIds", "algorithmGroups", "photoVariantIds"]) {
     Object.defineProperty(vm, name, { get: () => Similarity.computed[name].call(vm) });
   }
   vm.algorithms = [{ ID: "pdq", Minimum: 88 }];
+  vm.loadedScope = "groups/all";
+  vm.availableIds = ["pdq","dhash"];
   vm.selected = ["pdq", "dhash"];
   vm.minimum = { pdq: 88, dhash: 92 };
   vm.quorum = 2;
@@ -21,6 +23,7 @@ describe("Library similarity", () => {
   it("groups photo, video and audio variants without merging distinct extractors", () => {
     const vm = context();
     vm.algorithms = ["sha1", "ahash", "phash", "ssdeep", "phash-video", "ssdeep-video", "ssdeep-audio", "ahash-photo-in-video"].map(ID => ({ ID }));
+    vm.availableIds=vm.algorithms.map(a => a.ID);
     vm.selected = ["sha1", "ahash"];
     const groups = Similarity.computed.algorithmGroups.call(vm);
     const variants = Object.fromEntries(groups.map(g => [g.id, g.children.map(a => a.ID)]));
@@ -56,13 +59,17 @@ describe("Library similarity", () => {
     ];
     vm.selected = ["ahash"];
     vm.minimum = { "pdq-photo-in-video": 88 };
+    const byKind = { video:["sha1","vpdq","chromaprint"], "photo-in-video":["pdq-photo-in-video"], all:["sha1","pdq","ahash"] };
+    vi.spyOn(api, "get").mockImplementation(async (_, {params}) => ({data: byKind[params.kind]}));
     vm.kind = "video";
     Similarity.watch.kind.call(vm, "video", "all");
+    await vm.loadAvailability();
     expect([...vm.searchAlgorithmIds]).toEqual(["sha1", "vpdq", "chromaprint"]);
     expect(vm.selected).toEqual(["sha1", "vpdq"]);
     vm.selected = ["vpdq"];
     vm.kind = "photo-in-video";
     Similarity.watch.kind.call(vm, "photo-in-video", "video");
+    await vm.loadAvailability();
     expect(vm.selected).toEqual(["pdq-photo-in-video"]);
     Similarity.watch.selected.call(vm);
     expect(Similarity.computed.canStack.call(vm)).toBe(false);
@@ -71,9 +78,11 @@ describe("Library similarity", () => {
     expect(post.mock.calls[0][1]).toMatchObject({ Kind: "all", Quorum: 1, Minimum: { "pdq-photo-in-video": 88 } });
     vm.kind = "video";
     Similarity.watch.kind.call(vm, "video", "photo-in-video");
+    await vm.loadAvailability();
     expect(vm.selected).toEqual(["vpdq"]);
     vm.kind = "all";
     Similarity.watch.kind.call(vm, "all", "video");
+    await vm.loadAvailability();
     expect(vm.selected).toEqual(["ahash"]);
   });
   it("previews using the chosen quorum and sends only the previewed versions on confirmation", async () => {
@@ -91,6 +100,7 @@ describe("Library similarity", () => {
   it("applies the required confirmations and score ranges to ordinary searches and pagination", async () => {
     const vm = context();
     vm.kind = "audio";
+    vm.loadedScope = "groups/audio";
     vm.order = "count";
     vm.page = 2;
     vm.searchMinimum.pdq = 91.5;

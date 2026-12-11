@@ -27,6 +27,7 @@ func Similarity(router *gin.RouterGroup) {
 		c.Next()
 	})
 	group.GET("", SimilarityCatalog)
+	group.GET("/algorithms", SimilaritySearchAlgorithms)
 	group.POST("/scans/:id", StartSimilarityScan)
 	group.DELETE("/scans/:id", CancelSimilarityScan)
 	group.POST("/groups", SearchSimilarityGroups)
@@ -163,6 +164,54 @@ func SimilarityCatalog(c *gin.Context) {
 	c.JSON(http.StatusOK, similarityCatalogResponse{
 		WindowsShortcuts: shortcuts, Algorithms: similarity.Catalog, Jobs: similarity.Progress(), Settings: settings,
 	})
+}
+
+// SimilaritySearchAlgorithms lists search inputs visible to this session.
+//
+//	@Summary Lists algorithms with searchable similarity data
+//	@Id SimilaritySearchAlgorithms
+//	@Tags Library
+//	@Produce json
+//	@Param view query string true "Search view" Enums(groups,photos)
+//	@Param kind query string false "Media classification for groups" Enums(all,photo,audio,video,photo-in-video)
+//	@Param file query string false "Source file UID for direct photo pairs"
+//	@Success 200 {array} string
+//	@Router /api/v1/similarity/algorithms [get]
+func SimilaritySearchAlgorithms(c *gin.Context) {
+	s := Auth(c, acl.ResourcePhotos, acl.ActionSearch)
+	if s.Abort(c) {
+		return
+	}
+	conf := get.Config()
+	ctx := c.Request.Context()
+	var ids []string
+	var err error
+	switch c.Query("view") {
+	case "photos":
+		source := c.Query("file")
+		if len(source) > 42 {
+			AbortBadRequest(c, errors.New("invalid source file"))
+			return
+		}
+		ids, err = similarity.PhotoAlgorithms(ctx, conf, s, source)
+	case "groups":
+		kind := c.DefaultQuery("kind", "all")
+		switch kind {
+		case "all", "photo", "video", "audio", "photo-in-video":
+		default:
+			AbortBadRequest(c, errors.New("invalid media type"))
+			return
+		}
+		ids, err = similarity.GroupAlgorithms(conf.Db().WithContext(ctx), s, kind)
+	default:
+		AbortBadRequest(c, errors.New("invalid similarity view"))
+		return
+	}
+	if err != nil {
+		AbortUnexpectedError(c)
+		return
+	}
+	c.JSON(http.StatusOK, ids)
 }
 
 // StartSimilarityScan starts a scan for one algorithm.
