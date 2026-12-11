@@ -94,7 +94,8 @@
       </v-col>
     </v-row>
     <similarity-batch v-if="!saved && !$config.deny('photos','update')" :count="checkedGroups.length" :total="groups.length"
-      :payload="{ Filter: filter, Confirmations: filter?.Quorum, Versions: checkedGroups.map(group => group.Version) }" :disabled="busy"
+      :payload="{ Filter: filter, Confirmations: filter?.Quorum, Versions: checkedGroups.map(group => group.Version) }"
+      :reviews="checkedGroups.map(group => ({ Filter: filter, Version: group.Version, Confirmations: filter.Quorum }))" :disabled="busy"
       @select-all="checkAllGroups" @done="finishBatch" />
     <v-alert v-if="distinctResult" type="success" density="compact" closable @click:close="distinctResult = null">
       {{ $gettext("Pairs marked distinct") }} {{ distinctResult.DistinctCount }} · {{ $gettext("Stacks saved") }} {{ distinctResult.StackCount }}
@@ -130,6 +131,8 @@
         <span class="text-wrap">{{ group.Center.Name }}</span>
       </v-card-title>
       <v-card-subtitle>{{ $gettext("Matches") }} · {{ group.Members.length }}</v-card-subtitle>
+      <review-suggestion v-if="!saved && filter && !$config.deny('photos','update')" class="px-4"
+        :review="{ Filter: filter, Version: group.Version, Confirmations: filter.Quorum }" />
       <v-card-text>
         <v-radio-group
           v-if="preview && canStack && group.Center.Kind === 'photo' && stackable.includes(group)"
@@ -201,6 +204,7 @@ import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
 import SimilarityBatch from "./similarity-batch.vue";
+import ReviewSuggestion from "./review-suggestion.vue";
 import { nextFindingIndex } from "./next-similarity-finding";
 import api from "common/api";
 import PhotoPairs from "./photo-pairs.vue";
@@ -208,7 +212,7 @@ import WindowsShortcuts from "./windows-shortcuts.vue";
 
 export default {
   name: "PPageLibrarySimilarity",
-  components: { SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
+  components: { ReviewSuggestion, SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
   data() {
     return {
       algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],

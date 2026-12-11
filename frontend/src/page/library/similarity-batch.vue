@@ -47,6 +47,7 @@ export default {
     count: { type: Number, required: true },
     total: { type: Number, required: true },
     payload: { type: Object, required: true },
+    reviews: { type: Array, default: () => [] },
     disabled: Boolean,
   },
   emits: ["select-all", "done"],
@@ -56,6 +57,7 @@ export default {
   computed: {
     actions() {
       return [
+        { id: "default", title: this.$gettext("Apply default") },
         { id: "stack", title: this.$gettext("Apply stacking") },
         { id: "sequence", title: this.$gettext("Apply sequence") },
         { id: "distinct", title: this.$gettext("Mark selected photos as distinct") },
@@ -74,9 +76,24 @@ export default {
       this.working = true;
       this.error = "";
       try {
-        const { data } = await api.post("similarity/review/batch", { ...this.payload, Action: this.selectedAction.id },
-          { timeout: 0 });
-        this.result = data;
+        if (this.selectedAction.id === "default") {
+          const result = { Applied: 0, Skipped: 0, Reasons: {} };
+          for (const review of this.reviews) {
+            try {
+              const { data: plan } = await api.post("similarity/review", review, { timeout: 0 });
+              await api.post("similarity/review", { ...review, Selected: plan.Selected, Revision: plan.Revision, Action: "default" }, { timeout: 0 });
+              result.Applied++;
+            } catch (error) {
+              const reason = error.response?.data?.error || error.message;
+              result.Skipped++;
+              result.Reasons[reason] = (result.Reasons[reason] || 0) + 1;
+            }
+          }
+          this.result = result;
+        } else {
+          const { data } = await api.post("similarity/review/batch", { ...this.payload, Action: this.selectedAction.id }, { timeout: 0 });
+          this.result = data;
+        }
         this.selectedAction = null;
         this.$emit("done");
       } catch (error) {

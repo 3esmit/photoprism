@@ -30,7 +30,8 @@
       <span v-if="progress?.Total" class="text-caption">{{ $gettext("Search Progress") }} · {{ progress.Processed }} / {{ progress.Total }}</span>
     </div>
     <similarity-batch v-if="canUpdate" :count="checkedPairs.length" :total="result?.Pairs.length || 0"
-      :payload="{ Pairs: checkedPairs.map(pair => reviewPair(pair).Pair) }" :disabled="busy"
+      :payload="{ Pairs: checkedPairs.map(pair => reviewPair(pair).Pair) }"
+      :reviews="checkedPairs.map(pair => reviewPair(pair))" :disabled="busy"
       @select-all="checkAllPairs" @done="finishBatch" />
     <v-alert v-if="distinctResult" type="success" density="compact" closable @click:close="distinctResult = null">
       {{ $gettext("Pairs marked distinct") }} {{ distinctResult.DistinctCount }}
@@ -68,6 +69,7 @@
           :previous-finding="index > 0 || history.length > 0" :next-finding="index + 1 < result.Pairs.length || !!result.Next"
           @navigate="moveComparison(index, $event)" @reviewed="finishComparison(pair, index, $event)" />
         </div>
+        <review-suggestion v-if="reviewPair(pair)" :review="reviewPair(pair)" />
         <strong>{{ $gettext("Confirmations") }} {{ pair.Votes.length }} / {{ selected.length }} · {{ $gettext("Mean Similarity") }} {{ formatScore(pair.Score) }}%</strong>
         <div v-for="vote in pair.Votes" :key="vote.Algorithm" class="text-body-2">
           {{ vote.Algorithm }} · {{ formatScore(vote.Score) }}% · {{ $gettext("Raw Score") }} {{ vote.Native }}
@@ -113,6 +115,7 @@ import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
 import SimilarityBatch from "./similarity-batch.vue";
+import ReviewSuggestion from "./review-suggestion.vue";
 import { nextFindingIndex } from "./next-similarity-finding";
 import api from "common/api";
 
@@ -129,7 +132,7 @@ function requestID() {
 
 export default {
   name: "PhotoPairs",
-  components: { SimilarityBatch, ScoreRange, StackFilter, SimilarityCompare },
+  components: { ReviewSuggestion, SimilarityBatch, ScoreRange, StackFilter, SimilarityCompare },
   props: {
     source: { type: String, default: "" },
     algorithms: { type: Array, required: true },
