@@ -93,7 +93,9 @@ func recognizeText(ctx context.Context, conf *config.Config, item Item, allowExt
 		return doc, errors.New("OCR source changed")
 	}
 	visual := path
-	if mf, e := photoprism.NewMediaFile(path); e == nil {
+	// Read a JPEG or PNG directly. A same-stem sidecar can belong to a
+	// different rendition with different lettering.
+	if mf, e := photoprism.NewMediaFile(path); e == nil && !mf.IsPreviewImage() {
 		if preview, e := mf.PreviewImage(); e == nil {
 			visual = preview.FileName()
 		}
