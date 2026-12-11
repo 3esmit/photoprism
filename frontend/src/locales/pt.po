@@ -6369,3 +6369,42 @@ msgstr "Compare as fotos selecionadas antes de escolher uma ação."
 
 msgid "No algorithms with searchable data"
 msgstr "Nenhum algoritmo com dados para esta busca"
+
+msgid "Items per page"
+msgstr "Itens por página"
+
+msgid "Action when combining"
+msgstr "Ação ao combinar"
+
+msgid "Use suggested action"
+msgstr "Usar ação sugerida"
+
+msgid "Skip this result"
+msgstr "Pular este resultado"
+
+msgid "Existing stack"
+msgstr "Pilha existente"
+
+msgid "File and capture details"
+msgstr "Detalhes dos arquivos e da captura"
+
+msgid "Combine all results"
+msgstr "Combinar todos os resultados"
+
+msgid "Sequences"
+msgstr "Sequências"
+
+msgid "Combine results from every page using the suggested actions and your changes?"
+msgstr "Combinar os resultados de todas as páginas usando as sugestões e as suas alterações?"
+
+msgid "Results requiring manual review are skipped. The server checks each finding again before applying it."
+msgstr "Resultados que exigem revisão manual serão pulados. O servidor verifica novamente cada resultado antes de aplicar a ação."
+
+msgid "Review unavailable"
+msgstr "Revisão indisponível"
+
+msgid "Insufficient reliable text"
+msgstr "Texto confiável insuficiente"
+
+msgid "This result changed. Select the action again before combining."
+msgstr "Este resultado mudou. Escolha a ação novamente antes de combinar."

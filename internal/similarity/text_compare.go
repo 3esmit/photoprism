@@ -25,6 +25,7 @@ type textLine struct {
 type textDocument struct {
 	Lines     []textLine
 	Uncertain bool
+	Filtered  bool
 }
 
 func normalizeText(s string) string {
@@ -122,11 +123,17 @@ func compareText(a, b textDocument) TextReview {
 	if len(left) > 4096 || len(right) > 4096 {
 		return TextReview{State: "uncertain"}
 	}
+	if (a.Filtered || b.Filtered) && (left == "" || right == "") {
+		return TextReview{State: "insufficient"}
+	}
 	if left == "" && right == "" {
 		if a.Uncertain || b.Uncertain {
 			return TextReview{State: "uncertain"}
 		}
 		return TextReview{State: "no_text"}
+	}
+	if (left == "" || right == "") && !a.Uncertain && !b.Uncertain {
+		return TextReview{State: "insufficient"}
 	}
 	global := textScore(left, right)
 	result := TextReview{State: "consistent", Score: &global}
@@ -145,6 +152,9 @@ func compareText(a, b textDocument) TextReview {
 					best, distance = i, d
 				}
 			}
+			if (a.Filtered || b.Filtered) && (best < 0 || distance > 0.24) {
+				continue
+			}
 			if best < 0 {
 				result.State, result.LeftText = "different", l.Text
 				break
@@ -158,7 +168,10 @@ func compareText(a, b textDocument) TextReview {
 				break
 			}
 		}
-		if result.State == "consistent" {
+		if result.State == "consistent" && (a.Filtered || b.Filtered) {
+			return TextReview{State: "insufficient"}
+		}
+		if result.State == "consistent" && !a.Filtered && !b.Filtered {
 			for i, v := range used {
 				if !v {
 					result.State, result.RightText = "different", b.Lines[i].Text
@@ -166,7 +179,7 @@ func compareText(a, b textDocument) TextReview {
 				}
 			}
 		}
-		if result.State == "consistent" && global < 90 {
+		if result.State == "consistent" && global < 90 && !a.Filtered && !b.Filtered {
 			result.State = "different"
 		}
 	}

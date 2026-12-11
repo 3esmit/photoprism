@@ -115,4 +115,26 @@ func TestReviewFindingKeepsExcludedFilesAndScopesDecisions(t *testing.T) {
 	require.Len(t, page.Groups[0].Members, 1)
 	require.ElementsMatch(t, []string{files[0].PhotoUID, files[2].PhotoUID},
 		[]string{page.Groups[0].Center.UID, page.Groups[0].Members[0].UID})
+
+	t.Run("combine revalidates overrides and honors the chosen primary", func(t *testing.T) {
+		g := page.Groups[0]
+		batch := BatchReviewRequest{Filter: &filter, Confirmations: 1, Versions: []string{g.Version}, Action: "combine", Choices: map[string]ReviewChoice{}}
+		for _, choice := range []ReviewChoice{{Action: "skip"}, {Action: "stack", Revision: "stale"}} {
+			batch.Choices[g.Version] = choice
+			result, _, err := ReviewBatch(ctx, conf, nil, batch, true)
+			require.NoError(t, err)
+			require.Equal(t, 1, result.Skipped)
+			require.Zero(t, result.Applied)
+		}
+		plan, _, err := ReviewFinding(ctx, conf, nil, ReviewRequest{Filter: &filter, Confirmations: 1, Version: g.Version}, true)
+		require.NoError(t, err)
+		require.Equal(t, reviewSequence, plan.Default)
+		batch.Choices[g.Version] = ReviewChoice{Action: reviewStack, Revision: plan.Revision, Preferred: g.Members[0].UID}
+		result, _, err := ReviewBatch(ctx, conf, nil, batch, true)
+		require.NoError(t, err)
+		require.Equal(t, 1, result.Stacks, "%+v", result)
+		centers, err := stackCenters(db)
+		require.NoError(t, err)
+		require.Equal(t, g.Members[0].UID, centers[g.Center.UID])
+	})
 }

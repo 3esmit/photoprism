@@ -28,17 +28,26 @@ const (
 )
 
 type ReviewRequest struct {
-	Filter           *Filter
-	Pair             *PhotoStackRequest
-	Version          string
-	Confirmations    int
-	Selected         []string
-	Parts            []ReviewPart
-	Action, Revision string
+	Filter                      *Filter
+	Pair                        *PhotoStackRequest
+	Version                     string
+	Confirmations               int
+	Selected                    []string
+	Parts                       []ReviewPart
+	Action, Revision, Preferred string
+}
+
+type captureDetail struct {
+	FileUID, FileCodec, FileColorProfile string
+	TakenAt                              time.Time
+	PhotoFocalLength, PhotoIso           int
+	PhotoFNumber                         float32
 }
 
 type ReviewResult struct {
-	Text                                             *TextReview `json:",omitempty"`
+	Captures                                         []captureDetail `json:",omitempty"`
+	PreferredUID, StackCenter                        string          `json:",omitempty"`
+	Text                                             *TextReview     `json:",omitempty"`
 	Eligible, Selected                               []string
 	Default, Reason, Revision                        string
 	CanStack, CanSequence, CanDistinct, CanPartition bool
@@ -284,7 +293,21 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 		return result, nil, err
 	}
 	result.CanDistinct = canMarkDistinct(items, finding.centers)
-	_, compatible := reviewStackRoot(items, finding.centers)
+	root, compatible := reviewStackRoot(items, finding.centers)
+	result.StackCenter = root
+	for _, c := range captures {
+		result.Captures = append(result.Captures, captureDetail{c.FileUID, c.FileCodec, c.FileColorProfile, c.TakenAt, c.PhotoFocalLength, c.PhotoIso, c.PhotoFNumber})
+	}
+	if len(items) > 0 {
+		g := Group{Center: items[0]}
+		for _, item := range items[1:] {
+			g.Members = append(g.Members, Member{Item: item})
+		}
+		result.PreferredUID = preferredPhoto(g)
+		if root != "" {
+			result.PreferredUID = root
+		}
+	}
 	result.CanStack = len(items) >= 2 && compatible
 	perceptual := finding.perceptual && !slices.ContainsFunc(items, func(item Item) bool {
 		return finding.perceptualMembers != nil && !finding.perceptualMembers[item.UID]
@@ -302,7 +325,7 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 	default:
 		result.Default, result.Reason = reviewIgnore, "selection_unavailable"
 	}
-	raw, _ := json.Marshal([]any{finding.version, result.Selected, captures, result.Default, result.Reason, result.CanStack, result.CanSequence, result.CanDistinct})
+	raw, _ := json.Marshal([]any{finding.version, result.Selected, captures, result.Default, result.Reason, result.CanStack, result.CanSequence, result.CanDistinct, result.StackCenter, result.PreferredUID})
 	result.Revision = fmt.Sprintf("%x", sha256.Sum256(raw))
 	if !deferText {
 		result.checkText(tx.Statement.Context, items, false)
@@ -325,7 +348,10 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 		if !result.CanStack {
 			return result, nil, errors.New("stack unavailable")
 		}
-		err = saveReviewedStack(tx, session, items, "", finding.centers)
+		if request.Preferred != "" && (!slices.Contains(result.Selected, request.Preferred) || result.StackCenter != "" && request.Preferred != result.StackCenter) {
+			return result, nil, errors.New("the selected default is unavailable")
+		}
+		err = saveReviewedStack(tx, session, items, request.Preferred, finding.centers)
 	case reviewDistinct:
 		if !result.CanDistinct {
 			return result, nil, errors.New("select separate photos with different content")

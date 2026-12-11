@@ -125,10 +125,18 @@ describe("Photo pairs", () => {
       Filter: filter, Version: "rev", Left: "f1", Right: "f2", LeftHash: "aa", RightHash: "bb", Preferred: "p2",
     });
     await vm.search("second", "next");
-    post.mockResolvedValueOnce({ data: { Added: 7, Groups: 3, Skipped: 1 } });
+    post.mockResolvedValueOnce({data:{Pairs:[pair], Next:""}})
+      .mockResolvedValueOnce({data:{Stacks:1,Applied:1}});
     await vm.stackAll();
-    expect(post).toHaveBeenCalledWith(endpoint + "/stack-all", filter);
-    expect(vm.bulkResult.Added).toBe(7);
+    expect(post).toHaveBeenCalledWith("similarity/review/batch", expect.objectContaining({
+      Action:"combine", Pairs:[expect.objectContaining({Filter:filter, Left:"f1",Right:"f2",Version:"rev"})],
+    }), {timeout:0});
+    expect(vm.bulkResult.Stacks).toBe(1);
+    vm.choose("rev",{Action:"skip"});
+    await vm.resizePage(100);
+    expect(vm.filter.Count).toBe(100);
+    expect(vm.choices.rev.Action).toBe("skip");
+    expect(vm.history).toEqual([]);
   });
 
   it("clears stale or hidden results on permission and cursor changes", async () => {

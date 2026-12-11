@@ -43,7 +43,7 @@ func TestTextComparison(t *testing.T) {
 		{"negative", doc("Saldo -300"), doc("Saldo 300"), "different"},
 		{"polarity", doc("O pagamento pode ser feito por todos os associados"), doc("O pagamento não pode ser feito por todos os associados"), "different"},
 		{"footer", doc(strings.Repeat("Cabeçalho ", 20), "Acesso permitido"), doc(strings.Repeat("Cabeçalho ", 20), "Acesso proibido"), "different"},
-		{"one side", doc(), doc("Oferta"), "different"},
+		{"one side", doc(), doc("Oferta"), "insufficient"},
 		{"extra line", doc("Oferta"), doc("Oferta", "Hoje"), "different"},
 		{"short words", doc("SIM"), doc("NÃO"), "different"},
 		{"blank", doc(), doc(), "no_text"},
@@ -56,6 +56,35 @@ func TestTextComparison(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTextEvidenceThreshold(t *testing.T) {
+	words := textVocabulary{"sim": true, "não": true, "acesso": true, "permitido": true, "proibido": true, "total": true}
+	read := func(s string, confidence int) textDocument {
+		rows := "1\t1\t0\t0\t0\t0\t0\t0\t600\t100\t-1\t\n"
+		for i, w := range strings.Fields(s) {
+			rows += fmt.Sprintf("5\t1\t1\t1\t1\t%d\t20\t20\t50\t30\t%d\t%s\n", i+1, confidence, w)
+		}
+		d, err := parseTextTSV([]byte(rows), words)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for _, s := range []string{"SIM", "xjqp LZ", "1234", "acesso xyzkq", "acesso permitido x q j"} {
+		d := read(s, 99)
+		if len(d.Lines) > 0 || compareText(d, read("Acesso permitido", 96)).needsReview() {
+			t.Fatal(s)
+		}
+	}
+	if d := read("Acesso permitido", 83); len(d.Lines) > 0 || compareText(d, read("Acesso proibido", 96)).needsReview() {
+		t.Fatal(d)
+	}
+	for _, p := range [][2]string{{"Acesso permitido", "Acesso proibido"}, {"Total 19,99", "Total 19,90"}} {
+		if r := compareText(read(p[0], 95), read(p[1], 95)); r.State != "different" {
+			t.Fatal(r)
+		}
 	}
 }
 

@@ -33,11 +33,23 @@ var textWorker = make(chan struct{}, 1)
 var errTextPending = errors.New("OCR pending")
 var errTextReview = errors.New("open the comparison to review image text")
 
-func parseTextTSV(data []byte) (textDocument, error) {
+func parseTextTSV(data []byte, words textVocabulary) (textDocument, error) {
 	var doc textDocument
 	scan := bufio.NewScanner(bytes.NewReader(data))
 	var width, height float64
 	last := ""
+	weak := false
+	var line textLine
+	flush := func() {
+		if last == "" {
+			return
+		}
+		if !weak && words.meaningful(line.Text) {
+			doc.Lines = append(doc.Lines, line)
+		} else {
+			doc.Filtered = true
+		}
+	}
 	for scan.Scan() {
 		f := strings.SplitN(scan.Text(), "\t", 12)
 		if len(f) != 12 {
@@ -52,26 +64,26 @@ func parseTextTSV(data []byte) (textDocument, error) {
 			continue
 		}
 		confidence, err := strconv.ParseFloat(f[10], 64)
-		if err != nil || confidence < 70 {
-			doc.Uncertain = true
-			continue
-		}
+		reliable := err == nil && confidence >= 90 && confidence <= 100
 		if width <= 0 || height <= 0 {
 			return doc, errors.New("invalid OCR geometry")
 		}
 		id := strings.Join(f[1:5], "/")
 		if id != last {
+			flush()
+			weak = false
 			x, _ := strconv.Atoi(f[6])
 			y, _ := strconv.Atoi(f[7])
 			w, _ := strconv.Atoi(f[8])
 			h, _ := strconv.Atoi(f[9])
-			doc.Lines = append(doc.Lines, textLine{Text: f[11], X: (float64(x) + float64(w)/2) / width, Y: (float64(y) + float64(h)/2) / height})
+			line = textLine{Text: f[11], X: (float64(x) + float64(w)/2) / width, Y: (float64(y) + float64(h)/2) / height}
 			last = id
 		} else {
-			line := &doc.Lines[len(doc.Lines)-1]
 			line.Text += " " + f[11]
 		}
+		weak = weak || !reliable
 	}
+	flush()
 	if width <= 0 || height <= 0 {
 		return doc, errors.New("missing OCR page")
 	}
@@ -108,7 +120,7 @@ func recognizeText(ctx context.Context, conf *config.Config, item Item, allowExt
 		}
 		variant = fmt.Sprintf("%d/%d", v.Size(), v.ModTime().UnixNano())
 	}
-	key := fmt.Sprintf("%x", sha256.Sum256([]byte("review-tsv-1/"+lang+"/"+item.Hash+"/"+variant)))
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte("review-tsv-2/"+lang+"/"+item.Hash+"/"+variant)))
 	dir := filepath.Join(conf.CachePath(), "similarity", "ocr-review", key[:2])
 	cache := filepath.Join(dir, key+".json")
 	read := func() bool {
@@ -162,7 +174,11 @@ func recognizeText(ctx context.Context, conf *config.Config, item Item, allowExt
 	if err != nil {
 		return doc, err
 	}
-	doc, err = parseTextTSV(data)
+	words, err := ocrVocabulary(ctx, lang)
+	if err != nil {
+		return doc, err
+	}
+	doc, err = parseTextTSV(data, words)
 	if err != nil {
 		return doc, err
 	}

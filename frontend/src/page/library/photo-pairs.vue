@@ -32,7 +32,7 @@
     </div>
     <similarity-batch v-if="canUpdate" :count="checkedPairs.length" :total="result?.Pairs.length || 0"
       :payload="{ Pairs: checkedPairs.map(pair => reviewPair(pair).Pair) }"
-      :reviews="checkedPairs.map(pair => reviewPair(pair))" :disabled="busy"
+      :choices="choices" :disabled="busy"
       @select-all="checkAllPairs" @done="finishBatch" />
     <v-alert v-if="distinctResult" type="success" density="compact" closable @click:close="distinctResult = null">
       {{ $gettext("Pairs marked distinct") }} {{ distinctResult.DistinctCount }}
@@ -41,10 +41,13 @@
       {{ $gettext("Sequence created") }}
       <v-btn variant="text" :to="{name: 'album', params: {album: reviewAlbum, slug: 'view'}}">{{ $gettext("Open sequence") }}</v-btn>
     </v-alert>
-    <v-alert v-if="bulkResult" type="success" density="compact" closable>
-      {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
-      <span v-if="bulkResult.TextReview"> · {{ $gettext("Review image text") }} {{ bulkResult.TextReview }}</span>
+    <div v-if="combineProgress" role="status">{{ $gettext("Combine all results") }} · {{ combineProgress }}</div>
+    <v-alert v-if="bulkResult" :type="bulkResult.Error ? 'warning' : 'success'" density="compact" closable>
+      {{ $gettext("Stacks changed") }} {{ bulkResult.Stacks }} · {{ $gettext("Sequences") }} {{ bulkResult.Sequences }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
+      <div v-for="(n, reason) in bulkResult.Reasons" :key="reason">{{ reason }} · {{ n }}</div>
+      <div v-if="bulkResult.Error" role="alert">{{ bulkResult.Error }}</div>
     </v-alert>
+    <v-select :model-value="count" :items="[25,50,100]" :label="$gettext('Items per page')" density="compact" hide-details style="max-width:12rem" @update:model-value="resizePage" />
     <template v-if="result">
       <section v-if="result.Coverage" class="my-3" :aria-label="$gettext('Signature Coverage')">
         <strong>{{ $gettext("Signature Coverage") }}</strong>
@@ -58,7 +61,7 @@
       <p v-if="fileUID && !result.SourceReady">{{ $gettext("The selected file has too few valid signatures for this confirmation count.") }}</p>
       <p v-else-if="!result.Pairs.length">{{ $gettext("No matching items found.") }}</p>
       <div class="d-flex align-center ga-2 flex-wrap">
-        <v-btn v-if="result.Pairs.length && canUpdate && stackMode !== 'stacked'" :disabled="busy" color="primary" @click="bulkDialog = true">{{ $gettext("Stack all") }}</v-btn>
+        <v-btn v-if="result.Pairs.length && canUpdate && stackMode !== 'stacked'" :disabled="busy" color="primary" @click="bulkDialog = true">{{ $gettext("Combine all results") }}</v-btn>
         <v-btn :disabled="!history.length || busy" @click="previous">{{ $gettext("Previous") }}</v-btn>
         <span>{{ history.length + 1 }}</span>
         <v-btn :disabled="!result.Next || busy" @click="search(result.Next, 'next')">{{ $gettext("Next") }}</v-btn>
@@ -67,11 +70,11 @@
         <div class="d-flex align-center ga-3 mb-2">
           <input v-if="canUpdate" type="checkbox" :checked="selectedFindings.includes(pair.Version)"
             :aria-label="$gettext('Select result') + ' · ' + pair.Left.Name + ' / ' + pair.Right.Name" @change="checkPair(pair, $event.target.checked)" />
-        <similarity-compare :ref="comparisonKey(pair)" :items="[pair.Left,pair.Right]" :review="reviewPair(pair)"
+        <similarity-compare :initial-review="() => $refs['suggestion-'+pair.Version]?.[0]?.load()" :ref="comparisonKey(pair)" :items="[pair.Left,pair.Right]" :review="reviewPair(pair)"
           :previous-finding="index > 0 || history.length > 0" :next-finding="index + 1 < result.Pairs.length || !!result.Next"
           @navigate="moveComparison(index, $event)" @reviewed="finishComparison(pair, index, $event)" />
         </div>
-        <review-suggestion v-if="reviewPair(pair)" :review="reviewPair(pair)" />
+        <review-suggestion :ref="'suggestion-'+pair.Version" :items="[pair.Left,pair.Right]" :choice="choices[pair.Version]" @choose="choose(pair.Version,$event)" v-if="reviewPair(pair)" :review="reviewPair(pair)" />
         <strong>{{ $gettext("Confirmations") }} {{ pair.Votes.length }} / {{ selected.length }} · {{ $gettext("Mean Similarity") }} {{ formatScore(pair.Score) }}%</strong>
         <div v-for="vote in pair.Votes" :key="vote.Algorithm" class="text-body-2">
           {{ vote.Algorithm }} · {{ formatScore(vote.Score) }}% · {{ $gettext("Raw Score") }} {{ vote.Native }}
@@ -81,7 +84,7 @@
           <v-list-item v-for="item in [pair.Left, pair.Right]" :key="item.FileUID">
             <template #prepend><img loading="lazy" class="me-3" width="80" height="64" style="object-fit:contain" :src="$config.contentUri + '/t/' + item.Hash + '/' + $config.previewToken + '/tile_224'" :alt="item.Name" /></template>
             <a :href="$config.apiUri + '/dl/' + item.Hash + '?t=' + encodeURIComponent($config.downloadToken)" target="_blank" rel="noopener" class="text-wrap">{{ item.Name }}</a>
-            <div>{{ formatSize(item.Size) }} KB · {{ item.Width }} × {{ item.Height }}</div>
+            <div>{{ formatSize(item.Size) }} KB · {{ item.Width }} × {{ item.Height }}<span v-if="!reviewPair(pair)"> · SHA-1 {{ item.Hash }}</span></div>
             <v-btn v-if="fileUID !== item.FileUID" :disabled="saving" size="small" variant="text" @click="neighbors(item.FileUID)">{{ $gettext("Find matches for this file") }}</v-btn>
           </v-list-item>
         </v-list>
@@ -92,13 +95,13 @@
     </template>
     <v-dialog ref="dialog" :model-value="bulkDialog || !!chosen" max-width="600" @update:model-value="closeDialog"
       @after-enter="afterEnter" @after-leave="afterLeave">
-      <v-card v-if="bulkDialog" :title="$gettext('Stack all')">
+      <v-card v-if="bulkDialog" :title="$gettext('Combine all results')">
         <v-card-text>
-          {{ $gettext("Stack eligible results from every page using the current filters and confirmation count?") }}
-          <p class="mt-3">{{ $gettext("Matches that would join different stacks or overlapping groups are skipped.") }}</p>
+          {{ $gettext("Combine results from every page using the suggested actions and your changes?") }}
+          <p class="mt-3">{{ $gettext("Results requiring manual review are skipped. The server checks each finding again before applying it.") }}</p>
           <p v-if="partialCoverage" class="mt-3">{{ $gettext("The search has partial coverage. Only results found so far will be considered.") }}</p>
         </v-card-text>
-        <v-card-actions><v-btn @click="closeDialog">{{ $gettext("Cancel") }}</v-btn><v-btn :disabled="busy" color="primary" @click="stackAll">{{ $gettext("Stack all") }}</v-btn></v-card-actions>
+        <v-card-actions><v-btn @click="closeDialog">{{ $gettext("Cancel") }}</v-btn><v-btn :disabled="busy" color="primary" @click="stackAll">{{ $gettext("Combine all results") }}</v-btn></v-card-actions>
       </v-card>
       <v-card v-else-if="chosen" :title="$gettext('Stack selected files')">
         <v-card-text>
@@ -117,6 +120,7 @@ import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
 import SimilarityBatch from "./similarity-batch.vue";
+import { combineResults } from "./combine-results";
 import ReviewSuggestion from "./review-suggestion.vue";
 import { nextFindingIndex } from "./next-similarity-finding";
 import api from "common/api";
@@ -143,9 +147,9 @@ export default {
   },
   data() {
     return {
-      initialSearch: true, selected: ["dhash"], ranges: { dhash: [90, 100] }, quorum: 1, stackMode: "all", fileUID: this.source,
+      count: 25, initialSearch: true, selected: ["dhash"], ranges: { dhash: [90, 100] }, quorum: 1, stackMode: "all", fileUID: this.source,
       result: null, applied: null, cursor: "", history: [], error: "", request: null, progress: null, timer: null,
-      chosen: null, includeIgnored: false, selectedFindings: [], distinctResult: null, reviewAlbum: "", preferred: "", bulkDialog: false, bulkResult: null, saving: false, disposed: false,
+      chosen: null, includeIgnored: false, selectedFindings: [], distinctResult: null, reviewAlbum: "", preferred: "", choices: {}, combineProgress: "", bulkDialog: false, bulkResult: null, saving: false, disposed: false,
     };
   },
   computed: {
@@ -161,7 +165,7 @@ export default {
       for (const id of this.selected) {
         [Minimum[id], Maximum[id]] = this.range(id);
       }
-      return { Algorithms: [...this.selected], Minimum, Maximum, Quorum: this.quorum, Stack: this.stackMode, IncludeIgnored: this.includeIgnored, FileUID: this.fileUID || "", Count: 25 };
+      return { Algorithms: [...this.selected], Minimum, Maximum, Quorum: this.quorum, Stack: this.stackMode, IncludeIgnored: this.includeIgnored, FileUID: this.fileUID || "", Count: this.count };
     },
     checkedPairs() {
       return (this.result?.Pairs || []).filter(pair => this.selectedFindings.includes(pair.Version));
@@ -183,7 +187,10 @@ export default {
     selected() {
       this.quorum = Math.max(1, Math.min(this.quorum, this.selected.length));
     },
-    filter: "reset",
+    filter(current, previous) {
+      if (JSON.stringify({ ...current, Count: 0 }) !== JSON.stringify({ ...previous, Count: 0 })) this.choices = {};
+      this.reset();
+    },
   },
   mounted() {
     this.syncOptions();
@@ -204,6 +211,12 @@ export default {
         this.$nextTick(() => this.search(""));
       }
     },
+    async resizePage(n) {
+      if (![25,50,100].includes(n) || n === this.count) return;
+      this.count=n;
+      await this.$nextTick(); await this.search("");
+    },
+    choose(version,choice) { if (choice) this.choices[version]=choice; else delete this.choices[version]; },
     checkPair(pair, checked) {
       this.selectedFindings = checked ? [...this.selectedFindings, pair.Version] : this.selectedFindings.filter(version => version !== pair.Version);
     },
@@ -305,11 +318,17 @@ export default {
         LeftHash: p.Left.Hash, RightHash: p.Right.Hash, Preferred: this.preferred,
       });
     },
-    stackAll() {
+    async stackAll() {
       if (!this.applied || this.busy) {
         return;
       }
-      return this.save("stack-all", this.applied);
+      this.bulkDialog=false; this.saving=true;
+      try {
+        const result=await combineResults(this.applied,{...this.choices},true,(i,n)=>{this.combineProgress=i+" / "+n});
+        await this.search(""); this.bulkResult=result;
+      } catch (err) { this.error=err.response?.data?.error || err.message; }
+      finally {this.saving=false; this.combineProgress="";}
+      return;
     },
     async save(action, payload) {
       this.closeDialog();
