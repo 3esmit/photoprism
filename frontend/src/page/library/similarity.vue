@@ -76,6 +76,7 @@
             <span v-else-if="index === 1" class="ms-1">+{{ selected.length - 1 }}</span>
           </template>
         </v-autocomplete>
+          <span v-if="availabilityReady && !searchAlgorithms.length" class="text-caption" role="status">{{ $gettext("No algorithms with searchable data") }}</span>
       </v-col>
       <v-col cols="12" sm="6" lg="2"><v-select v-model="order" :items="sorts" item-title="title" :label="$gettext('Sort Order')" hide-details /></v-col>
       <v-col cols="12" sm="6" lg="3">

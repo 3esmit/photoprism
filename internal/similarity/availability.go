@@ -134,11 +134,27 @@ func PhotoAlgorithms(ctx context.Context, conf *config.Config, s *entity.Session
 			// signature before the first row can be inspected.
 			var after string
 			for {
+				// For unrestricted searches MariaDB may sort the entire visible library
+				// before applying LIMIT. First take a small range from the print index,
+				// then join only those keys to the scoped file metadata.
+				window := q.Session(&gorm.Session{})
+				var keys []string
+				bounded := file == "" && (s == nil || search.PhotoSessionSeesEverything(s))
+				if bounded {
+					err := db.Table("similarity_prints").Where("algorithm = ? AND file_uid > ?", a.ID, after).Order("file_uid").Limit(32).Pluck("file_uid", &keys).Error
+					if err != nil {
+						return "", err
+					}
+					if len(keys) == 0 {
+						return "", nil
+					}
+					window = window.Where("p.file_uid IN ?", keys)
+				}
 				var batch []struct {
 					FileUID, PhotoUID, FileName, FileHash, FileMime, Revision string
 					Data                                                      []byte
 				}
-				err := q.Session(&gorm.Session{}).Select("p.file_uid,photos.photo_uid,files.file_name,files.file_hash,COALESCE(files.file_mime,'') AS file_mime,p.revision,p.data").
+				err := window.Select("p.file_uid,photos.photo_uid,files.file_name,files.file_hash,COALESCE(files.file_mime,'') AS file_mime,p.revision,p.data").
 					Where("p.file_uid > ?", after).Order("p.file_uid").Limit(32).Scan(&batch).Error
 				if err != nil {
 					return "", err
@@ -151,10 +167,17 @@ func PhotoAlgorithms(ctx context.Context, conf *config.Config, s *entity.Session
 						}
 					}
 				}
-				if len(batch) < 32 {
-					return "", nil
+				if bounded {
+					if len(keys) < 32 {
+						return "", nil
+					}
+					after = keys[len(keys)-1]
+				} else {
+					if len(batch) < 32 {
+						return "", nil
+					}
+					after = batch[len(batch)-1].FileUID
 				}
-				after = batch[len(batch)-1].FileUID
 			}
 		}
 		first, err := rows(source, "")

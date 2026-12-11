@@ -5,6 +5,7 @@
         <v-col cols="12" md="4">
           <v-autocomplete v-model="selected" :items="photoAlgorithms" :loading="!ready" :no-data-text="$gettext('No algorithms with searchable data')" item-value="ID" item-title="ID"
             :label="$gettext('Search Algorithms')" multiple chips closable-chips clearable hide-details />
+          <span v-if="ready && !photoAlgorithms.length" class="text-caption" role="status">{{ $gettext("No algorithms with searchable data") }}</span>
         </v-col>
         <v-col cols="12" sm="6" md="2">
           <v-select v-model="quorum" :items="quorumOptions" :disabled="!selected.length"
