@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"math"
 	"os"
 	"os/exec"
@@ -18,13 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
 	"github.com/photoprism/photoprism/internal/config"
 	"github.com/photoprism/photoprism/internal/entity"
-	"github.com/photoprism/photoprism/internal/photoprism"
 	"github.com/photoprism/photoprism/pkg/fs"
 	"github.com/photoprism/photoprism/pkg/rnd"
 )
@@ -367,10 +364,6 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	manifest := sha256.New()
 	fmt.Fprintln(manifest, "media-scope-v1", a.Kind)
 	originals := conf.OriginalsPath()
-	var photoInputs *photoInputCache
-	if a.Kind == "image" || a.Kind == "photo-in-video" {
-		photoInputs = preparePhotoInputs(conf, version)
-	}
 	extractor := a.extractor()
 	textScan := a.Kind == "text" || extractor == "minhash" || extractor == "simhash" || extractor == "phash-text"
 	var textRuntime string
@@ -386,47 +379,19 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	}
 	prepare := func(sources []source) ([]input, error) {
 		inputs := make([]input, len(sources))
-		group, prepareCtx := errgroup.WithContext(ctx)
-		// Overlap filesystem lookups without flooding the originals mount.
-		group.SetLimit(4)
 		for i, s := range sources {
-			group.Go(func() error {
-				if err := prepareCtx.Err(); err != nil {
-					return err
-				}
-				filename, err := fs.SafeJoin(originals, s.FileName)
-				if err != nil {
-					return err
-				}
-				in := input{UID: s.FileUID, Path: filename, Visual: filename, Kind: kindOf(s.MediaType), Caption: s.PhotoCaption}
-				checked := time.Now()
-				validOriginal := false
-				if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "photo-in-video" || textScan) {
-					if mf, e := photoprism.NewMediaFile(filename); e == nil {
-						validOriginal = true
-						if preview, e := mf.PreviewImage(); e == nil {
-							in.Visual = preview.FileName()
-						}
-					}
-				}
-				key := version + s.FileHash
-				if textScan {
-					key += s.PhotoCaption + textRuntime
-				}
-				in.Revision = inputRevision(key, filename, in.Visual)
-				if photoInputs != nil && validOriginal && fs.FileType(s.FileName) != fs.ImageJpeg {
-					// A selected preview that vanished before stat fell back to the
-					// content-only revision; verify that input on a subsequent lookup.
-					if in.Visual == filename || in.Revision != inputRevision(key, "", "") {
-						photoInputs.remember(photoInputKey{s.FileName, s.FileHash}, photoInputCheck{in.Revision, checked})
-					}
-				}
-				inputs[i] = in
-				return nil
-			})
-		}
-		if err := group.Wait(); err != nil {
-			return nil, err
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			filename, err := fs.SafeJoin(originals, s.FileName)
+			if err != nil {
+				return nil, err
+			}
+			key := version + s.FileHash
+			if textScan {
+				key += s.PhotoCaption + textRuntime
+			}
+			inputs[i] = input{UID: s.FileUID, Path: filename, Visual: filename, Kind: kindOf(s.MediaType), Caption: s.PhotoCaption, Revision: inputRevision(key, "", "")}
 		}
 		// Keep the manifest stable regardless of workers' completion order.
 		for i, in := range inputs {

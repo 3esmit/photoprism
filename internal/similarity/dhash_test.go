@@ -121,8 +121,7 @@ func TestDHashStoredSignatures(t *testing.T) {
 	page, e := SearchPairs(ctx, conf, nil, q)
 	require.NoError(t, e)
 	require.GreaterOrEqual(t, page.Missing, 1)
-	require.GreaterOrEqual(t, page.Verifying, 1)
-	require.Eventually(t, func() bool { return !checkingPreviews.Load() }, 5*time.Second, 5*time.Millisecond)
+	require.GreaterOrEqual(t, page.Stale, 1)
 	require.GreaterOrEqual(t, page.Indexed, 3)
 	require.Len(t, page.Pairs, 1)
 	require.NotEmpty(t, page.Next)
@@ -148,7 +147,7 @@ func TestDHashStoredSignatures(t *testing.T) {
 	require.ErrorIs(t, e, ErrPairSource)
 	var count int64
 	require.NoError(t, db.Model(&entity.SimilarityPrint{}).Where("algorithm = ?", packedDHash).Count(&count).Error)
-	require.EqualValues(t, 4, count)
+	require.EqualValues(t, 3, count)
 }
 
 // Opt in to the reproducible 100k CPU and heap measurement.

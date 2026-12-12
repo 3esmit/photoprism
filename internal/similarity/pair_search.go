@@ -13,8 +13,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -22,8 +20,6 @@ import (
 	"github.com/photoprism/photoprism/internal/config"
 	"github.com/photoprism/photoprism/internal/entity"
 	"github.com/photoprism/photoprism/internal/entity/search"
-	"github.com/photoprism/photoprism/internal/photoprism"
-	"github.com/photoprism/photoprism/pkg/fs"
 )
 
 const packedDHash = "dhash-u64-v1"
@@ -98,51 +94,6 @@ func packedRevision(key, revision string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(key+revision)))
 }
 
-type previewCode struct {
-	filename, fileUID, key, revision, binding string
-	value                                     []byte
-}
-
-var checkingPreviews atomic.Bool
-
-// Validate older preview-based signatures once per indexed revision, off the
-// request path. Only one reader walks the originals at a time. A later query
-// can schedule any outstanding rows after a restart or a transient failure.
-func verifyPreviews(conf *config.Config, rows []previewCode) {
-	if len(rows) == 0 || !checkingPreviews.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		defer checkingPreviews.Store(false)
-		db := conf.Db()
-		entries := make([]entity.SimilarityPrint, 0, 64)
-		for i, row := range rows {
-			value := row.value
-			path, err := fs.SafeJoin(conf.OriginalsPath(), row.filename)
-			valid := false
-			if err == nil {
-				if file, e := photoprism.NewMediaFile(path); e == nil {
-					if preview, e := file.PreviewImage(); e == nil {
-						valid = inputRevision(row.key, path, preview.FileName()) == row.revision
-					}
-				}
-			}
-			if !valid {
-				// Retry inaccessible or outdated previews after a short cooldown.
-				value = make([]byte, 9)
-				binary.BigEndian.PutUint64(value[1:], uint64(time.Now().Add(5*time.Minute).Unix()))
-			}
-			entries = append(entries, entity.SimilarityPrint{Algorithm: packedDHash, FileUID: row.fileUID, Revision: row.binding, Data: value})
-			if len(entries) == cap(entries) || i == len(rows)-1 {
-				if db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&entries).Error != nil {
-					return
-				}
-				entries = entries[:0]
-			}
-		}
-	}()
-}
-
 var blockCache struct {
 	sync.Mutex
 	version string
@@ -191,8 +142,6 @@ func searchPairs(ctx context.Context, db *gorm.DB, conf *config.Config, session 
 	found := false
 	sourceIndex := -1
 	previous := ""
-	pending := make([]previewCode, 0)
-	now := uint64(time.Now().Unix())
 	for i, r := range rows {
 		if i%256 == 0 && ctx.Err() != nil {
 			return result, ctx.Err()
@@ -205,26 +154,23 @@ func searchPairs(ctx context.Context, db *gorm.DB, conf *config.Config, session 
 			continue
 		}
 		key := version + r.FileHash
+		if r.FileHash == "" || inputRevision(key, "", "") != r.Revision {
+			result.Stale++
+			continue
+		}
 		binding := packedRevision(key, r.Revision)
 		var value []byte
 		if r.PackedRevision == binding && len(r.Packed) == 8 {
 			value = r.Packed
 		} else {
-			if r.PackedRevision == binding && len(r.Packed) == 9 && binary.BigEndian.Uint64(r.Packed[1:]) > now {
-				result.Stale++
-				continue
-			}
+
 			var ok bool
 			value, ok = decodeDHash(r.Data)
 			if !ok || r.FileHash == "" {
 				result.Stale++
 				continue
 			}
-			if inputRevision(key, "", "") != r.Revision {
-				pending = append(pending, previewCode{r.FileName, r.FileUID, key, r.Revision, binding, value})
-				result.Verifying++
-				continue
-			}
+
 			fresh = append(fresh, entity.SimilarityPrint{Algorithm: packedDHash, FileUID: r.FileUID, Revision: binding, Data: value})
 		}
 		if r.PhotoUID != previous {
@@ -248,7 +194,6 @@ func searchPairs(ctx context.Context, db *gorm.DB, conf *config.Config, session 
 			return result, e
 		}
 	}
-	verifyPreviews(conf, pending)
 	c.starts = append(c.starts, len(c.codes))
 	result.Indexed = len(c.codes)
 	snapshot := hex.EncodeToString(digest.Sum(nil))

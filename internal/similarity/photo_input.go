@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/photoprism/photoprism/internal/config"
-	"github.com/photoprism/photoprism/internal/photoprism"
 	"github.com/photoprism/photoprism/pkg/fs"
 )
 
@@ -47,7 +46,7 @@ var photoInputCaches sync.Map
 // database query. This cache holds only the revision of an already indexed file.
 func preparePhotoInputs(conf *config.Config, version string) *photoInputCache {
 	root := conf.OriginalsPath()
-	id := sha256.Sum256([]byte("visual-input-v1\x00" + root + "\x00" + conf.SidecarPath() + "\x00" + version))
+	id := sha256.Sum256([]byte("original-input-v2\x00" + root + "\x00" + conf.SidecarPath() + "\x00" + version))
 	path := filepath.Join(conf.CachePath(), "similarity", fmt.Sprintf("photo-inputs-%x.gob", id))
 	// Load a restart snapshot only once, without competing with background checks.
 	get, _ := photoInputCaches.LoadOrStore(path, sync.OnceValue(func() *photoInputCache {
@@ -161,15 +160,8 @@ func (c *photoInputCache) inspect(key photoInputKey) photoInputCheck {
 	if err != nil {
 		return check
 	}
-	mf, err := photoprism.NewMediaFile(original)
-	if err != nil {
-		return check
-	}
-	visual, err := mf.PreviewImage()
-	if err != nil || visual.FileName() == original {
+	if info, err := os.Stat(original); err == nil && info.Mode().IsRegular() {
 		check.Revision = inputRevision(c.version+key.Hash, "", "")
-	} else if info, err := os.Stat(visual.FileName()); err == nil {
-		check.Revision = photoPreviewRevision(c.version+key.Hash, info)
 	}
 	return check
 }

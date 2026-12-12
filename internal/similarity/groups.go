@@ -131,7 +131,7 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 	if err := q.Select("files.file_uid,files.photo_uid,files.file_name,files.file_hash,files.media_type,files.file_size,files.file_width,files.file_height").Order("CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END,files.file_primary DESC,files.id").Scan(&rows).Error; err != nil {
 		return result, err
 	}
-	items := map[string]Item{}
+
 	byFile := map[string]Item{}
 	byHash := map[string]Item{}
 	for _, r := range rows {
@@ -139,9 +139,6 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 		byFile[i.FileUID] = i
 		if _, ok := byHash[i.Hash]; !ok {
 			byHash[i.Hash] = i
-		}
-		if _, ok := items[i.UID]; !ok {
-			items[i.UID] = i
 		}
 	}
 	excluded, err := reviewDecisions(db, session, filter.IncludeIgnored)
@@ -151,6 +148,18 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 	distinct, err := loadDistinctPhotos(db)
 	if err != nil {
 		return result, err
+	}
+	// Key votes by the files that were actually compared. Logical photo IDs
+	// remain on each Item for permission checks and stack mutations.
+	items := map[string]Item{}
+	keyFor := func(i Item) string {
+		if i.LibraryUID != "" {
+			return "native/" + i.FileUID
+		}
+		if i.FileUID != "" {
+			return i.FileUID
+		}
+		return i.UID
 	}
 	votes := map[pair]map[string]Evidence{}
 	add := func(a, b Item, e Evidence) {
@@ -163,9 +172,10 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 			}
 			a.LibraryUID, b.LibraryUID = a.UID, b.UID
 			a.UID, b.UID = a.FileUID, b.FileUID
-			items[a.UID], items[b.UID] = a, b
+
 		}
-		p := pair{a.UID, b.UID}
+		p := pair{keyFor(a), keyFor(b)}
+		items[p.left], items[p.right] = a, b
 		if p.left > p.right {
 			p.left, p.right = p.right, p.left
 		}
@@ -206,10 +216,20 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 		for _, d := range copies {
 			if owner, ok := byHash[d.FileHash]; ok && owner.Name != d.FileName {
 				copy := Item{UID: fmt.Sprintf("copy-%x", sha256.Sum256([]byte(d.FileRoot+"/"+d.FileName))), Name: d.FileName, Kind: owner.Kind, Hash: d.FileHash, Size: owner.Size, Width: owner.Width, Height: owner.Height, Copy: true}
-				items[copy.UID] = copy
+
 				add(owner, copy, Evidence{Algorithm: "sha1", Score: 100, Detail: "identical bytes"})
 			}
 		}
+	}
+	version := fingerprintVersion()
+	originalRevs := map[string]string{}
+	originalRev := func(h string) string {
+		if r := originalRevs[h]; r != "" {
+			return r
+		}
+		r := inputRevision(version+h, "", "")
+		originalRevs[h] = r
+		return r
 	}
 	for id, min := range filter.Minimum {
 		if id == "sha1" {
@@ -233,11 +253,17 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 		if err := db.Where("generation = ? AND score >= ?", scan.Generation, min).Order("left_uid, right_uid").Find(&matches).Error; err != nil {
 			return result, err
 		}
+		discardedOriginal := false
 		for _, m := range matches {
 			a, ok := byFile[m.LeftUID]
 			b, bok := byFile[m.RightUID]
 			if ok && bok && a.Hash == m.LeftHash && b.Hash == m.RightHash && algorithm.accepts(a.Kind, b.Kind) {
 				if !acceptStack(filter.Stack, sameStack(a, b, centers)) {
+					continue
+				}
+				if (algorithm.Kind == "image" || algorithm.Kind == "photo-in-video") && (a.Kind == "photo" && !jpegOriginal(a.Name) || b.Kind == "photo" && !jpegOriginal(b.Name)) &&
+					m.Inputs != pairInputs(originalRev(a.Hash), originalRev(b.Hash)) {
+					discardedOriginal = true
 					continue
 				}
 				evidence := Evidence{Algorithm: id, Score: m.Score, Native: m.Native, Detail: m.Detail, LeftFile: m.LeftUID, RightFile: m.RightUID}
@@ -256,6 +282,9 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 				}
 				add(a, b, evidence)
 			}
+		}
+		if discardedOriginal && scan.Manifest != "" {
+			result.Partial = append(result.Partial, id)
 		}
 	}
 	sort.Strings(result.Pending)
@@ -310,13 +339,21 @@ func preferredPhoto(g Group) string {
 	return best.UID
 }
 
-// better orders pairs by independent votes, mean score and stable identifier.
+func jpegOriginal(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasSuffix(name, ".jpg") || strings.HasSuffix(name, ".jpeg")
+}
+
+// better orders pairs by independent votes, mean score and stable identifiers.
 func better(a, b Member) bool {
 	if len(a.Evidence) != len(b.Evidence) {
 		return len(a.Evidence) > len(b.Evidence)
 	}
 	if a.Mean != b.Mean {
 		return a.Mean > b.Mean
+	}
+	if a.UID == b.UID {
+		return a.FileUID < b.FileUID
 	}
 	return a.UID < b.UID
 }
@@ -343,21 +380,29 @@ func rank(items map[string]Item, votes map[pair]map[string]Evidence, f Filter, d
 			if i.Copy || f.Kind != "all" && f.Kind != "" && (i.Kind != f.Kind || items[ids[1]].Kind != f.Kind) {
 				continue
 			}
-			neighbors[i.UID] = append(neighbors[i.UID], Member{items[ids[1]], es, mean})
+			neighbors[ids[0]] = append(neighbors[ids[0]], Member{items[ids[1]], es, mean})
 		}
 	}
 	groups := make([]Group, 0, len(neighbors))
 	for uid, m := range neighbors {
 		sort.Slice(m, func(i, j int) bool { return better(m[i], m[j]) })
-		groups = append(groups, Group{Center: items[uid], Members: m})
+		seen := map[string]bool{}
+		selected := m[:0]
+		for _, member := range m {
+			if !seen[member.UID] {
+				selected = append(selected, member)
+				seen[member.UID] = true
+			}
+		}
+		groups = append(groups, Group{Center: items[uid], Members: selected})
 	}
 	order := func(a, b Group, count bool) bool {
 		if count && len(a.Members) != len(b.Members) {
 			return len(a.Members) > len(b.Members)
 		}
 		x, y := a.Members[0], b.Members[0]
-		x.UID = a.Center.UID
-		y.UID = b.Center.UID
+		x.UID, x.FileUID = a.Center.UID, a.Center.FileUID
+		y.UID, y.FileUID = b.Center.UID, b.Center.FileUID
 		return better(x, y)
 	}
 	sort.Slice(groups, func(i, j int) bool { return order(groups[i], groups[j], true) })

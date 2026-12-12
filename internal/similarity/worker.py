@@ -79,6 +79,24 @@ def with_published_scores(engine, known_left):
     return emit
 
 
+def original_frames(reader, path, kind):
+    from pathlib import Path
+    if kind != "photo" or Path(path).suffix.lower() not in {".heic", ".heif", ".dng", ".nef", ".arw", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".raw"}:
+        yield from reader(path, kind)
+        return
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        if Path(path).suffix.lower() in {".heic", ".heif"}:
+            image = str(Path(tmp) / "original.jpg")
+            subprocess.run(["heif-convert", "--quiet", "-q", "98", path, image], check=True, stdout=subprocess.DEVNULL, timeout=90)
+        else:
+            image = str(Path(tmp) / "original.ppm")
+            with open(image, "wb") as output:
+                subprocess.run(["dcraw", "-c", "-w", path], check=True, stdout=output, timeout=90)
+        yield from reader(image, "photo")
+
+
 def serve(engine, algorithm, minimum, frames):
     engine["prepare"](algorithm)
     respond = engine["respond"]
@@ -116,6 +134,8 @@ if __name__ == "__main__":
     # The original worker source also determines the version of the cached fingerprints.
     engine = {"__name__": "similarity_engine"}
     exec(compile(sys.argv[3], "engine.py", "exec"), engine)
+    reader = engine["frame_images"]
+    engine["frame_images"] = lambda path, kind: original_frames(reader, path, kind)
     engine["protocol"] = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
     try:
