@@ -91,9 +91,13 @@ def original_frames(reader, path, kind):
             image = str(Path(tmp) / "original.jpg")
             subprocess.run(["heif-convert", "--quiet", "-q", "98", path, image], check=True, stdout=subprocess.DEVNULL, timeout=90)
         else:
-            image = str(Path(tmp) / "original.ppm")
-            with open(image, "wb") as output:
-                subprocess.run(["dcraw", "-c", "-w", path], check=True, stdout=output, timeout=90)
+            # Keep decoder sidecars and per-process state outside the originals.
+            source = Path(tmp) / ("input" + Path(path).suffix)
+            source.symlink_to(Path(path).resolve())
+            image = str(Path(tmp) / "original.jpg")
+            subprocess.run(["darktable-cli", str(source), image, "--core", "--library", ":memory:",
+                            "--configdir", tmp, "--conf", "write_sidecar_files=never"],
+                           check=True, stdout=subprocess.DEVNULL, timeout=90)
         yield from reader(image, "photo")
 
 
