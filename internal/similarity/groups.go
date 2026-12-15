@@ -204,10 +204,11 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 		}
 		algorithm, _ := Find(id)
 		if id == "colorhash" && compactColorsEnabled(db) {
-			colors, err = readPublishedColors(db, scan, gs)
-			if err != nil {
-				return result, err
+			index, e := gs.colorIndex(db, scan)
+			if e != nil {
+				return result, e
 			}
+			colors, graph.nearby = index.files, index.neighbors
 			colorMinimum = max(min, scan.Minimum)
 			continue
 		}

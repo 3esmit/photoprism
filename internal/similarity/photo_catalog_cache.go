@@ -3,6 +3,7 @@ package similarity
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -68,7 +69,13 @@ func (cache *photoCatalogCache) read(tx *gorm.DB, conf *config.Config, s *entity
 	cache.mu.Unlock()
 	var pending *photoCatalogEntry
 	if entry == nil || entry.key != key || !time.Now().Before(entry.expires) {
-		base, err := readPhotoSelection(tx, conf, s, q, f, nil, false, key.inputs)
+		var base *photoSelection
+		if gs := currentSource(tx); gs != nil {
+			base, err = gs.photos.project(tx, ids, key.inputs)
+		}
+		if (base == nil && err == nil) || errors.Is(err, errColumnBudget) {
+			base, err = readPhotoSelection(tx, conf, s, q, f, nil, false, key.inputs)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -150,7 +157,7 @@ func (entry *photoCatalogEntry) view(ctx context.Context, source string, f Filte
 		}
 		file := &catalog.files[i]
 		uid := file.Item.FileUID
-		if sel.preview[uid] {
+		if len(file.Prints) > 0 && sel.preview[uid] {
 			revision, verifying := sel.inputs.revision(file.Item, "", false)
 			if verifying || revision == "" || revision != sel.revisions[uid] {
 				for id := range file.Prints {
@@ -195,6 +202,9 @@ func (entry *photoCatalogEntry) blockIndex(ctx context.Context, id string, minim
 		return nil
 	}
 	size := 1024
+	if index.pdq != nil {
+		size += index.pdq.bytes()
+	}
 	for _, block := range index.blocks {
 		size += cap(block.postings) * 8
 	}

@@ -16,6 +16,8 @@ import (
 )
 
 type groupSource struct {
+	colors    *colorProjection
+	photos    photoColumns
 	entries   []Item
 	byFile    map[string]int
 	byHash    map[string]int
@@ -48,6 +50,30 @@ func (gs *groupSource) item(id string) (Item, bool) {
 	return gs.entries[idx], true
 }
 
+func (gs *groupSource) hasExact(kind string) bool {
+	for _, copy := range gs.copies {
+		i, ok := gs.byHash[copy.FileHash]
+		if !ok || copy.FileHash == "" {
+			continue
+		}
+		original := gs.entries[i]
+		if (kind == "all" || original.Kind == kind) && original.Name != copy.FileName {
+			return true
+		}
+	}
+	seen := make(map[string]bool, len(gs.byHash))
+	for _, item := range gs.entries {
+		if item.Hash == "" || kind != "all" && item.Kind != kind {
+			continue
+		}
+		if seen[item.Hash] {
+			return true
+		}
+		seen[item.Hash] = true
+	}
+	return false
+}
+
 // Load permissions and file ordering once. The two indexes and the compact
 // adjacency lists refer to the exact same immutable slice of originals.
 func readGroupSource(db *gorm.DB, session *entity.Session, full bool, withCopies bool) (*groupSource, error) {
@@ -55,16 +81,20 @@ func readGroupSource(db *gorm.DB, session *entity.Session, full bool, withCopies
 	if session != nil {
 		q = search.ScopeVisiblePhotos(q, session)
 	}
-	rows, err := q.Select("files.file_uid,files.photo_uid,files.file_name,COALESCE(files.file_hash,''),files.media_type,COALESCE(files.file_size,0),COALESCE(files.file_width,0),COALESCE(files.file_height,0)").Order("CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END,files.file_primary DESC,files.id").Rows()
+	rows, err := q.Select("files.file_uid,files.photo_uid,files.file_name,COALESCE(files.file_hash,''),files.media_type,COALESCE(files.file_size,0),COALESCE(files.file_width,0),COALESCE(files.file_height,0),files.id,COALESCE(files.file_mime,''),photos.photo_uid,photos.photo_type").Order("CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END,files.file_primary DESC,files.id").Rows()
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	gs := &groupSource{byFile: make(map[string]int), byHash: make(map[string]int), loaded: make(map[string]*edgeList)}
 	version := fingerprintVersion()
+	var photos []photoMatchFile
+	project := session == nil && full && withCopies
 	for rows.Next() {
 		var i Item
-		if err := rows.Scan(&i.FileUID, &i.UID, &i.Name, &i.Hash, &i.Kind, &i.Size, &i.Width, &i.Height); err != nil {
+		var id uint
+		var mime, uid, parent string
+		if err := rows.Scan(&i.FileUID, &i.UID, &i.Name, &i.Hash, &i.Kind, &i.Size, &i.Width, &i.Height, &id, &mime, &uid, &parent); err != nil {
 			return nil, err
 		}
 		i.Kind = kindOf(i.Kind)
@@ -75,12 +105,19 @@ func readGroupSource(db *gorm.DB, session *entity.Session, full bool, withCopies
 		}
 		gs.entries = append(gs.entries, i)
 		gs.revisions = append(gs.revisions, inputRevision(version+i.Hash, "", ""))
+		if project && i.Kind == "photo" && (parent == "image" || parent == "raw") {
+			i.UID = uid
+			photos = gs.photos.include(photos, id, i, mime)
+		}
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
 	if withCopies && full {
 		err = db.Select("file_hash,file_root,file_name").Where("file_root = ?", entity.RootOriginals).Find(&gs.copies).Error
+	}
+	if project && err == nil {
+		err = gs.photos.init(photos, gs)
 	}
 	return gs, err
 }
@@ -250,6 +287,23 @@ func WarmGroupInputs(db *gorm.DB) {
 		return
 	}
 	priority := []string{"pdq", "dhash", "phash", "dhash-v", "blockhash", "lib-mh", "lib-dct", "cv-phash", "blockmean-1", "blockmean-0", "cv-average", "phash-simple", "ahash"}
+	// The photo tab can search partial scans, before a generation is published.
+	// Warm columns independently so that a missing algorithm never blocks the page.
+	var warming sync.WaitGroup
+	warming.Add(1)
+	defer warming.Wait()
+	go func() {
+		defer warming.Done()
+		for _, a := range Catalog {
+			if a.Kind != "image" {
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			_, _ = gs.photos.load(db, a.ID)
+		}
+	}()
 	for _, id := range priority {
 		for _, scan := range scans {
 			if scan.Algorithm == id {
@@ -257,6 +311,13 @@ func WarmGroupInputs(db *gorm.DB) {
 			}
 			if ctx.Err() != nil {
 				return
+			}
+		}
+	}
+	if compactColorsEnabled(db) {
+		for _, scan := range scans {
+			if scan.Algorithm == "colorhash" {
+				_, _ = gs.colorIndex(db, scan)
 			}
 		}
 	}

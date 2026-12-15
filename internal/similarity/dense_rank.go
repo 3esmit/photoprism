@@ -171,6 +171,15 @@ func (r *denseRank) index(centers map[string]string) {
 
 func (r *denseRank) visit(class *denseClass, fn func(*denseClass, int)) {
 	domain := class.domain
+	if r.graph.nearby != nil && len(r.band.masks) > 0 && len(domain.codes) > 64 {
+		for _, code := range r.graph.nearby[class.code] {
+			d := bits.OnesCount64(code ^ class.code)
+			if other := domain.classes[code]; other != nil && r.band.score[d] > 0 {
+				fn(other, d)
+			}
+		}
+		return
+	}
 	if len(r.band.masks) > 0 && len(domain.codes) > len(r.band.masks)*6 {
 		for _, mask := range r.band.masks {
 			if other := domain.classes[class.code^mask]; other != nil {

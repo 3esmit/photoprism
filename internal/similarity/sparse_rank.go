@@ -19,6 +19,7 @@ type sparseVote struct {
 }
 
 type sparseRank struct {
+	nearby map[uint64][]uint64
 	ids    map[string]uint32
 	items  []Item
 	labels map[string]uint32

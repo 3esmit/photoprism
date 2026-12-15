@@ -66,17 +66,18 @@
         <span>{{ history.length + 1 }}</span>
         <v-btn :disabled="!result.Next || busy" @click="search(result.Next, 'next')">{{ $gettext("Next") }}</v-btn>
       </div>
-      <v-card v-for="(pair, index) in result.Pairs" :key="comparisonKey(pair)"
-        v-memo="[pair, applied, busy, saving, canUpdate, $config.previewToken, $config.downloadToken, selectedFindings.includes(pair.Version), choices[pair.Version]]"
-        class="similarity-result-card my-3 pa-3" variant="outlined">
+      <deferred-result v-for="(pair, index) in result.Pairs" :key="comparisonKey(pair)" :ref="'result-' + comparisonKey(pair)"
+        v-slot="{ interactive }" v-memo="[pair, applied, busy, saving, canUpdate, $config.previewToken, $config.downloadToken, selectedFindings.includes(pair.Version), choices[pair.Version]]"
+        :eager="index < 2" class="pa-3">
         <div class="d-flex align-center ga-3 mb-2">
           <input v-if="canUpdate" type="checkbox" :checked="selectedFindings.includes(pair.Version)"
             :aria-label="$gettext('Select result') + ' · ' + pair.Left.Name + ' / ' + pair.Right.Name" @change="checkPair(pair, $event.target.checked)" />
-        <similarity-compare :initial-review="() => $refs['suggestion-'+pair.Version]?.[0]?.load()" :ref="comparisonKey(pair)" :items="[pair.Left,pair.Right]" :review="reviewPair(pair)"
-          :previous-finding="index > 0 || history.length > 0" :next-finding="index + 1 < result.Pairs.length || !!result.Next"
-          @navigate="moveComparison(index, $event)" @reviewed="finishComparison(pair, index, $event)" />
+          <similarity-compare v-if="interactive" :ref="comparisonKey(pair)" :initial-review="() => $refs['suggestion-'+pair.Version]?.[0]?.load()" :items="[pair.Left,pair.Right]" :review="reviewPair(pair)"
+            :previous-finding="index > 0 || history.length > 0" :next-finding="index + 1 < result.Pairs.length || !!result.Next"
+            @navigate="moveComparison(index, $event)" @reviewed="finishComparison(pair, index, $event)" />
         </div>
-        <review-suggestion :ref="'suggestion-'+pair.Version" :items="[pair.Left,pair.Right]" :choice="choices[pair.Version]" @choose="choose(pair.Version,$event)" v-if="reviewPair(pair)" :review="reviewPair(pair)" />
+        <review-suggestion v-if="interactive && canUpdate" :ref="'suggestion-'+pair.Version" :items="[pair.Left,pair.Right]"
+          :choice="choices[pair.Version]" :review="reviewPair(pair)" @choose="choose(pair.Version,$event)" />
         <strong>{{ $gettext("Confirmations") }} {{ pair.Votes.length }} / {{ selected.length }} · {{ $gettext("Mean Similarity") }} {{ formatScore(pair.Score) }}%</strong>
         <div v-for="vote in pair.Votes" :key="vote.Algorithm" class="text-body-2">
           {{ vote.Algorithm }} · {{ formatScore(vote.Score) }}% · {{ $gettext("Raw Score") }} {{ vote.Native }}
@@ -89,14 +90,14 @@
             <div>
               <a :href="$config.apiUri + '/dl/' + item.Hash + '?t=' + encodeURIComponent($config.downloadToken)" target="_blank" rel="noopener" class="text-wrap">{{ item.Name }}</a>
               <div>{{ formatSize(item.Size) }} KB · {{ item.Width }} × {{ item.Height }}<span v-if="!canUpdate"> · SHA-1 {{ item.Hash }}</span></div>
-              <v-btn v-if="fileUID !== item.FileUID" :disabled="saving" size="small" variant="text" @click="neighbors(item.FileUID)">{{ $gettext("Find matches for this file") }}</v-btn>
+              <v-btn v-if="interactive && fileUID !== item.FileUID" :disabled="saving" size="small" variant="text" @click="neighbors(item.FileUID)">{{ $gettext("Find matches for this file") }}</v-btn>
             </div>
           </li>
         </ul>
-        <v-btn v-if="!pair.Stacked && canUpdate" :disabled="busy || pair.StackConflict" @click="selectPair(pair)">{{ $gettext("Stack selected files") }}</v-btn>
+        <v-btn v-if="interactive && !pair.Stacked && canUpdate" :disabled="busy || pair.StackConflict" @click="selectPair(pair)">{{ $gettext("Stack selected files") }}</v-btn>
         <span v-if="pair.Stacked">{{ $gettext("Already stacked") }}</span>
         <span v-if="pair.StackConflict">{{ $gettext("Files belong to different stacks.") }}</span>
-      </v-card>
+      </deferred-result>
     </template>
     <v-dialog ref="dialog" :model-value="bulkDialog || !!chosen" max-width="600" @update:model-value="closeDialog"
       @after-enter="afterEnter" @after-leave="afterLeave">
@@ -122,6 +123,7 @@
 </template>
 <script>
 import { markRaw } from "vue";
+import DeferredResult from "./deferred-result.vue";
 import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
@@ -144,7 +146,7 @@ function requestID() {
 
 export default {
   name: "PhotoPairs",
-  components: { ReviewSuggestion, SimilarityBatch, ScoreRange, StackFilter, SimilarityCompare },
+  components: { DeferredResult, ReviewSuggestion, SimilarityBatch, ScoreRange, StackFilter, SimilarityCompare },
   emits: ["source-change"],
   props: {
     ready: { type: Boolean, required: true },
@@ -253,10 +255,15 @@ export default {
         LeftHash: pair.Left.Hash, RightHash: pair.Right.Hash,
       } };
     },
+    // showComparison reveals the controls before opening a pair outside the viewport.
     async showComparison(index) {
       await this.$nextTick();
       const item = this.result?.Pairs[index];
-      if (item) {
+      if (!item) {
+        return;
+      }
+      await this.$refs["result-" + this.comparisonKey(item)]?.[0]?.reveal();
+      if (this.result?.Pairs[index] === item) {
         this.$refs[this.comparisonKey(item)]?.[0]?.open();
       }
     },

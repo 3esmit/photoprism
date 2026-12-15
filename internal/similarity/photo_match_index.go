@@ -20,9 +20,11 @@ type photoBlock struct {
 type photoBlockIndex struct {
 	blocks         []photoBlock
 	exact          map[string][]int
+	pdq            *pdqIndex
 	radius, stride int
 }
 
+// newPhotoBlockIndex builds a lossless candidate index for selective radii.
 func newPhotoBlockIndex(ctx context.Context, files []photoMatchFile, owners []int, id string, minimum float64) *photoBlockIndex {
 	w := photoHashWidth[id]
 	if w == 0 || len(files) < 128 {
@@ -30,6 +32,13 @@ func newPhotoBlockIndex(ctx context.Context, files []photoMatchFile, owners []in
 	}
 	stride := (w + 7) / 8
 	r := photoRadius(w, minimum)
+	if id == "pdq" && r < 32 {
+		index := newPDQIndex(ctx, files, owners, r)
+		if index == nil {
+			return nil
+		}
+		return &photoBlockIndex{pdq: index, radius: r, stride: stride}
+	}
 	if r == 0 {
 		idx := &photoBlockIndex{stride: stride, exact: make(map[string][]int, len(files))}
 		for i, f := range files {
@@ -81,7 +90,11 @@ func (b *photoBlock) lookup(v uint16) []uint64 {
 	return b.postings[i : i+j]
 }
 
+// candidates returns possible logical owners, or false for a dense linear pass.
 func (idx *photoBlockIndex) candidates(files []photoMatchFile, id string, budget int) (map[int]struct{}, bool) {
+	if idx.pdq != nil {
+		return idx.pdq.candidates(files, idx.radius, max(4096, 4*budget))
+	}
 	found := make(map[int]struct{})
 	if idx.exact != nil {
 		for _, f := range files {

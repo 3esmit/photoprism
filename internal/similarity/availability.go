@@ -33,11 +33,19 @@ func hasRow(q *gorm.DB) (bool, error) {
 // Groups. An empty completed scan or an unpublished generation has no evidence.
 func GroupAlgorithms(db *gorm.DB, s *entity.Session, kind string) ([]string, error) {
 	ids := []string{}
+	var gs *groupSource
+	if s != nil && search.PhotoSessionSeesEverything(s) {
+		gs = currentSource(db)
+	}
 	types := map[string][]string{"photo": photoTypes, "video": videoTypes, "audio": {"audio"}}[kind]
 	files := func(types []string) *gorm.DB {
 		return availableFiles(db, s, types).Select("files.file_uid,files.file_hash,files.file_name,files.media_type")
 	}
-	if kind != "photo-in-video" {
+	if gs != nil && kind != "photo-in-video" {
+		if gs.hasExact(kind) {
+			ids = append(ids, "sha1")
+		}
+	} else if kind != "photo-in-video" {
 		// A duplicate path can refer to the only indexed file with this hash.
 		exact := files(types).Where("files.file_hash <> ''")
 		found := false
@@ -94,7 +102,7 @@ func GroupAlgorithms(db *gorm.DB, s *entity.Session, kind string) ([]string, err
 		}
 		visible := files(allowed)
 		if a.ID == "colorhash" && compactColorsEnabled(db) {
-			found, err := hasPublishedColors(db, scan, visible)
+			found, err := hasPublishedColors(db, scan, visible, gs)
 			if err != nil {
 				return nil, err
 			}
@@ -102,6 +110,15 @@ func GroupAlgorithms(db *gorm.DB, s *entity.Session, kind string) ([]string, err
 				ids = append(ids, a.ID)
 			}
 			continue
+		}
+		if gs != nil && a.Kind == "image" {
+			gs.mu.Lock()
+			edges := gs.loaded[scan.Generation]
+			gs.mu.Unlock()
+			if edges != nil && len(edges.edges) > 0 {
+				ids = append(ids, a.ID)
+				continue
+			}
 		}
 		q := db.Table("similarity_matches AS m").Where("m.generation = ? AND m.algorithm = ?", scan.Generation, a.ID).
 			Joins("JOIN (?) AS l ON l.file_uid = m.left_uid AND l.file_hash = m.left_hash", visible).
@@ -125,11 +142,23 @@ func GroupAlgorithms(db *gorm.DB, s *entity.Session, kind string) ([]string, err
 // signatures. Direct search can use these before the scanner publishes matches.
 func PhotoAlgorithms(ctx context.Context, conf *config.Config, s *entity.Session, source string) ([]string, error) {
 	db := conf.Db().WithContext(ctx)
+	var gs *groupSource
+	if s != nil && search.PhotoSessionSeesEverything(s) {
+		gs = currentSource(db)
+	}
 	inputs := preparePhotoInputs(conf, fingerprintVersion())
 	ids := []string{}
 	for _, a := range Catalog {
 		if a.Kind != "image" {
 			continue
+		}
+		if gs != nil {
+			if present, ok := gs.photos.available(db, a.ID, source, inputs); ok {
+				if present {
+					ids = append(ids, a.ID)
+				}
+				continue
+			}
 		}
 		rows := func(file, exclude string) (string, error) {
 			q := a.scope(availableFiles(db, s, nil)).Joins("JOIN similarity_prints AS p ON p.file_uid = files.file_uid AND p.algorithm = ?", a.ID).

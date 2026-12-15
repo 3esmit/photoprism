@@ -1,6 +1,7 @@
 package similarity
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math/bits"
@@ -27,6 +28,64 @@ type colorRecord struct {
 }
 
 func (colorRecord) TableName() string { return "similarity_color_index" }
+
+type colorProjection struct {
+	generation string
+	files      []colorItem
+	neighbors  map[uint64][]uint64
+}
+
+// Enumerate each distinct signature's close neighbors once per generation.
+// Keep small domains and wider thresholds on the exhaustive path.
+func nearbyColors(ctx context.Context, files []colorItem) map[uint64][]uint64 {
+	codes := make(map[uint64][]uint64)
+	for _, c := range files {
+		codes[c.Code] = nil
+	}
+	if len(codes) < 1000 || len(codes) > 50000 {
+		return nil
+	}
+	band := newColorBand(Filter{Minimum: map[string]float64{"colorhash": 94}})
+	total := 0
+	for code := range codes {
+		if ctx.Err() != nil {
+			return nil
+		}
+		neighbors := make([]uint64, 0, 8)
+		for _, mask := range band.masks {
+			if _, ok := codes[code^mask]; ok {
+				neighbors = append(neighbors, code^mask)
+			}
+		}
+		total += cap(neighbors)
+		if total > 3000000 {
+			return nil
+		}
+		codes[code] = neighbors
+	}
+	return codes
+}
+
+func (gs *groupSource) colorIndex(db *gorm.DB, scan entity.SimilarityScan) (*colorProjection, error) {
+	gs.mu.Lock()
+	current := gs.colors
+	gs.mu.Unlock()
+	if current != nil && current.generation == scan.Generation {
+		return current, nil
+	}
+	files, err := readPublishedColors(db, scan, gs)
+	if err != nil {
+		return nil, err
+	}
+	index := &colorProjection{generation: scan.Generation, files: files}
+	if gs.shared {
+		index.neighbors = nearbyColors(db.Statement.Context, files)
+		gs.mu.Lock()
+		gs.colors = index
+		gs.mu.Unlock()
+	}
+	return index, nil
+}
 
 func colorCode(data []byte) (uint64, bool) {
 	var rows [][]json.RawMessage
@@ -58,9 +117,12 @@ func readPublishedColors(db *gorm.DB, scan entity.SimilarityScan, gs *groupSourc
 	return colors, rows.Err()
 }
 
-func hasPublishedColors(db *gorm.DB, scan entity.SimilarityScan, visible *gorm.DB) (bool, error) {
-	rows, err := db.Table("similarity_color_index AS ci").Joins("JOIN (?) AS v ON v.file_uid=ci.file_uid AND v.file_hash=ci.file_hash", visible).
-		Select("ci.code").Where("ci.generation = ?", scan.Generation).Rows()
+func hasPublishedColors(db *gorm.DB, scan entity.SimilarityScan, visible *gorm.DB, gs *groupSource) (bool, error) {
+	query := db.Table("similarity_color_index AS ci")
+	if gs == nil {
+		query = query.Joins("JOIN (?) AS v ON v.file_uid=ci.file_uid AND v.file_hash=ci.file_hash", visible)
+	}
+	rows, err := query.Select("ci.file_uid,ci.file_hash,ci.code").Where("ci.generation = ?", scan.Generation).Rows()
 	if err != nil {
 		return false, err
 	}
@@ -68,8 +130,14 @@ func hasPublishedColors(db *gorm.DB, scan entity.SimilarityScan, visible *gorm.D
 	seen := map[uint64]bool{}
 	for rows.Next() {
 		var code uint64
-		if err := rows.Scan(&code); err != nil {
+		var uid, hash string
+		if err := rows.Scan(&uid, &hash, &code); err != nil {
 			return false, err
+		}
+		if gs != nil {
+			if item, ok := gs.item(uid); !ok || item.Hash != hash || item.Kind != "photo" {
+				continue
+			}
 		}
 		if code >= 1<<colorWidth {
 			continue

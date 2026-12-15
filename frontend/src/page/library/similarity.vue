@@ -125,39 +125,44 @@
     </v-alert>
     <v-btn v-if="searched && !saved && canStack && total > 0" class="mt-4" :disabled="busy || stackMode === 'stacked'" color="primary" @click="bulkDialog = true">{{ $gettext("Combine all results") }}</v-btn>
     <v-select :model-value="count" :items="[25,50,100]" :label="$gettext('Items per page')" density="compact" hide-details style="max-width:12rem" @update:model-value="resizePage" />
-    <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
+    <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" :total-visible="$vuetify.display.mdAndUp ? 7 : undefined"
+      @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     <v-btn v-if="preview && stackable.length && !pending.length && !partial.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
-    <v-card v-for="(group, index) in groups" :key="group.Center.UID"
-      v-memo="[group, filter, saved, busy, canStack, $config.deny('photos','update'), windowsShortcuts, $config.previewToken, $config.downloadToken, selectedFindings.includes(group.Version), choices[group.Version], preferred[group.Version]]"
-      variant="outlined" class="similarity-result-card my-3">
-      <v-card-title class="d-flex align-center ga-2 flex-wrap">
+    <deferred-result v-for="(group, index) in groups" :key="group.Center.UID" :ref="'result-' + group.Center.UID"
+      v-slot="{ interactive }" v-memo="[group, filter, saved, busy, canStack, $config.deny('photos','update'), windowsShortcuts, $config.previewToken, $config.downloadToken, selectedFindings.includes(group.Version), choices[group.Version], preferred[group.Version]]"
+      :eager="index < 2">
+      <div class="v-card-title d-flex align-center ga-2 flex-wrap">
         <input v-if="!saved && !$config.deny('photos','update')" type="checkbox" :checked="selectedFindings.includes(group.Version)"
           :aria-describedby="'group-summary-' + index"
           :aria-label="$gettext('Select result') + ' · ' + group.Center.Name" @change="checkGroup(group, $event.target.checked)" />
-        <similarity-compare :initial-review="() => $refs['suggestion-'+group.Version]?.[0]?.load()" :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
+        <similarity-compare v-if="interactive" :ref="'comparison-' + group.Center.UID" :initial-review="() => $refs['suggestion-'+group.Version]?.[0]?.load()" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
           :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: filter.Quorum } : null"
           :previous-finding="index > 0 || page > 1" :next-finding="index + 1 < groups.length || page * count < total"
           @navigate="moveComparison(index, $event)" @reviewed="finishComparison(group, index, $event)" />
         <span class="text-wrap">{{ group.Center.Name }}</span>
-      </v-card-title>
-      <v-card-subtitle>{{ $gettext("Matches") }} · {{ group.Members.length }}</v-card-subtitle>
-      <review-suggestion :ref="'suggestion-'+group.Version" :items="[group.Center,...group.Members]" :choice="choices[group.Version]" @choose="choose(group.Version,$event)" v-if="!saved && filter && !$config.deny('photos','update')" class="px-4"
-        :review="{ Filter: filter, Version: group.Version, Confirmations: filter.Quorum }" />
-      <v-card-text>
+      </div>
+      <div class="v-card-subtitle">{{ $gettext("Matches") }} · {{ group.Members.length }}</div>
+      <review-suggestion v-if="interactive && !saved && filter && !$config.deny('photos','update')" :ref="'suggestion-'+group.Version" class="px-4"
+        :items="[group.Center,...group.Members]" :choice="choices[group.Version]"
+        :review="{ Filter: filter, Version: group.Version, Confirmations: filter.Quorum }" @choose="choose(group.Version,$event)" />
+      <div class="v-card-text">
         <group-files :group="group" :index="index" :show-hash="saved || !canStack"
           :selectable="!saved && !$config.deny('photos','update')" :selected="selectedFindings.includes(group.Version)"
           :preferred="choices[group.Version]?.Preferred || preferred[group.Version] || group.PreferredUID" />
-        <v-btn v-if="windowsShortcuts && !saved && group.Members.some(m => m.Copy && m.Hash === group.Center.Hash)" :disabled="busy" class="me-2" @click="$refs.shortcuts.open(group.Center.Hash)">{{ $gettext("Review Windows shortcuts") }}</v-btn>
-        <span v-if="group.Stacked">{{ $gettext("Already stacked") }}</span>
-        <span v-else-if="!saved && !eligibleMembers(group).length" class="text-caption">{{ stackReason(group) }}</span>
-        <v-btn v-if="!saved && !group.Stacked && !$config.deny('photos','update')" :disabled="busy || !canStack || !eligibleMembers(group).length" @click="reviewStack(group)">{{ $gettext("Stack selected files") }}</v-btn>
-        <v-btn v-if="group.Stacked" :to="{name: 'all', query: { q: 'uid:' + [group.Center, ...group.Members].filter(m => !m.Copy).map(m => m.LibraryUID || m.UID).join('|') }}">{{ $gettext("Open in Library") }}</v-btn>
-        <v-btn v-if="group.Stacked && !group.NativeStack && canStack" @click="undo(group.StackUID || group.Center.UID)">{{ $gettext("Unstack") }}</v-btn>
-        <v-btn v-if="group.Center.Kind === 'photo' && group.Center.FileUID" @click="pairSource = group.Center.FileUID; view = 'pairs'">{{ $gettext("Find matches for this file") }}</v-btn>
-      </v-card-text>
-    </v-card>
-    <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
+        <template v-if="interactive">
+          <v-btn v-if="windowsShortcuts && !saved && group.Members.some(m => m.Copy && m.Hash === group.Center.Hash)" :disabled="busy" class="me-2" @click="$refs.shortcuts.open(group.Center.Hash)">{{ $gettext("Review Windows shortcuts") }}</v-btn>
+          <span v-if="group.Stacked">{{ $gettext("Already stacked") }}</span>
+          <span v-else-if="!saved && !eligibleMembers(group).length" class="text-caption">{{ stackReason(group) }}</span>
+          <v-btn v-if="!saved && !group.Stacked && !$config.deny('photos','update')" :disabled="busy || !canStack || !eligibleMembers(group).length" @click="reviewStack(group)">{{ $gettext("Stack selected files") }}</v-btn>
+          <v-btn v-if="group.Stacked" :to="{name: 'all', query: { q: 'uid:' + [group.Center, ...group.Members].filter(m => !m.Copy).map(m => m.LibraryUID || m.UID).join('|') }}">{{ $gettext("Open in Library") }}</v-btn>
+          <v-btn v-if="group.Stacked && !group.NativeStack && canStack" @click="undo(group.StackUID || group.Center.UID)">{{ $gettext("Unstack") }}</v-btn>
+          <v-btn v-if="group.Center.Kind === 'photo' && group.Center.FileUID" @click="pairSource = group.Center.FileUID; view = 'pairs'">{{ $gettext("Find matches for this file") }}</v-btn>
+        </template>
+      </div>
+    </deferred-result>
+    <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" :total-visible="$vuetify.display.mdAndUp ? 7 : undefined"
+      @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     </template>
     <v-dialog v-model="bulkDialog" :persistent="false" max-width="600">
       <v-card :title="$gettext('Combine all results')">
@@ -185,6 +190,7 @@
 
 <script>
 import { markRaw } from "vue";
+import DeferredResult from "./deferred-result.vue";
 import GroupFiles from "./group-files.vue";
 import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
@@ -199,7 +205,7 @@ import WindowsShortcuts from "./windows-shortcuts.vue";
 
 export default {
   name: "PPageLibrarySimilarity",
-  components: { GroupFiles, ReviewSuggestion, SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
+  components: { DeferredResult, GroupFiles, ReviewSuggestion, SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
   data() {
     return {
       algorithms: [], availableIds: [], restoreGroupSelection: false, loadedScope: "", availabilityRequest: null, nextAvailability: 0, availabilityTimer: null, jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
@@ -415,10 +421,15 @@ export default {
       this.selectedFindings = [];
       await this.refresh(this.preview, true);
     },
+    // showComparison reveals the controls before opening a group outside the viewport.
     async showComparison(index) {
       await this.$nextTick();
       const item = this.groups[index];
-      if (item) {
+      if (!item) {
+        return;
+      }
+      await this.$refs["result-" + item.Center.UID]?.[0]?.reveal();
+      if (this.groups[index] === item) {
         this.$refs["comparison-" + item.Center.UID]?.[0]?.open();
       }
     },
