@@ -28,6 +28,7 @@ const (
 )
 
 type ReviewRequest struct {
+	Listing                     bool
 	Filter                      *Filter
 	Pair                        *PhotoStackRequest
 	Version                     string
@@ -92,6 +93,7 @@ type reviewFinding struct {
 	version           string
 	items             []Item
 	edges             []pair
+	cachedSuggestion  bool
 	perceptual        bool
 	centers           map[string]string
 	perceptualMembers map[string]bool
@@ -99,6 +101,8 @@ type reviewFinding struct {
 
 type reviewCapture struct {
 	FileUID, PhotoUID, FileHash, TakenSrc, CameraSerial                string
+	FileName, MediaType                                                string `json:"-"`
+	FileSize                                                           int64  `json:"-"`
 	FileCodec, FileColorProfile                                        string
 	FileWidth, FileHeight, FileOrientation, PhotoFocalLength, PhotoIso int
 	CameraID, LensID                                                   uint
@@ -211,14 +215,20 @@ func ReviewFinding(ctx context.Context, conf *config.Config, session *entity.Ses
 	var selected []Item
 	defer func() {
 		if err == nil && request.Action == "" && request.Parts == nil {
-			result.checkText(ctx, selected, true)
+			// A list preview must not start thousands of OCR jobs on scroll.
+			// Opening the comparison still runs the full text check.
+			result.checkText(ctx, selected, !request.Listing || len(selected) <= 10)
 		}
 	}()
 	run := func(tx *gorm.DB, finding reviewFinding) error {
 		result, album, err = applyFinding(tx, session, request, finding, allowAlbum, request.Action == "")
 		if request.Action == "" {
+			included := make(map[string]bool, len(result.Selected))
+			for _, id := range result.Selected {
+				included[id] = true
+			}
 			for _, item := range finding.items {
-				if slices.Contains(result.Selected, item.UID) {
+				if included[item.UID] {
 					selected = append(selected, item)
 				}
 			}
@@ -236,22 +246,11 @@ func ReviewFinding(ctx context.Context, conf *config.Config, session *entity.Ses
 		return result, nil, errors.New("invalid finding")
 	}
 	err = conf.Db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		page, err := Groups(tx, session, *request.Filter)
+		finding, err := resolveReviewGroup(tx, session, request, cachedReviewGroup)
 		if err != nil {
 			return err
 		}
-		for _, g := range page.Groups {
-			if g.Version != request.Version {
-				continue
-			}
-			f := membersForReview(g, request.Confirmations)
-			f.centers, err = stackCenters(tx)
-			if err != nil {
-				return err
-			}
-			return run(tx, f)
-		}
-		return errors.New("the finding has changed")
+		return run(tx, finding)
 	})
 	return
 }
@@ -291,6 +290,9 @@ func applyFinding(tx *gorm.DB, session *entity.Session, request ReviewRequest, f
 	captures, err := loadReviewCaptures(tx, session, ids, request.Action != "")
 	if err != nil {
 		return result, nil, err
+	}
+	if finding.cachedSuggestion && !suggestionFilesMatch(items, captures) {
+		return ReviewResult{}, nil, errors.New("the finding has changed")
 	}
 	result.CanDistinct = canMarkDistinct(items, finding.centers)
 	root, compatible := reviewStackRoot(items, finding.centers)
@@ -387,7 +389,7 @@ func loadReviewCaptures(tx *gorm.DB, session *entity.Session, ids []string, lock
 		if session != nil {
 			query = search.ScopeVisiblePhotos(query, session)
 		}
-		query = query.Select("files.file_uid, files.photo_uid, files.file_hash, files.file_width, files.file_height, files.file_orientation, files.file_codec, files.file_color_profile, photos.taken_at, photos.taken_at_local, photos.taken_src, photos.camera_id, photos.camera_serial, photos.lens_id, photos.photo_f_number, photos.photo_focal_length, photos.photo_iso").
+		query = query.Select("files.file_uid, files.photo_uid, files.file_hash, files.file_name, files.media_type, files.file_size, files.file_width, files.file_height, files.file_orientation, files.file_codec, files.file_color_profile, photos.taken_at, photos.taken_at_local, photos.taken_src, photos.camera_id, photos.camera_serial, photos.lens_id, photos.photo_f_number, photos.photo_focal_length, photos.photo_iso").
 			Order("photos.taken_at, files.file_uid")
 		if lock {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})

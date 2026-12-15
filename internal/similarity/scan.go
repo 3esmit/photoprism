@@ -458,6 +458,8 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 		return fmt.Errorf("extractor: %s", r.Error)
 	}
 	revisions := make(map[string]string, len(sources))
+	compact := a.ID == "colorhash" && compactColorsEnabled(db)
+	var colors []colorRecord
 	for start := 0; start < len(sources); start += 128 {
 		end := min(len(sources), start+128)
 		var batch []input
@@ -496,6 +498,20 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 				jobs.Unlock()
 			} else {
 				revisions[in.UID] = in.Revision
+				if compact {
+					data := r.Data
+					if len(in.Data) != 0 {
+						data = in.Data
+					}
+					if code, ok := colorCode(data); ok {
+						colors = append(colors, colorRecord{FileID: uint64(len(colors) + 1), FileUID: in.UID, FileHash: hashByUID[in.UID], Code: code})
+					} else {
+						jobs.Lock()
+						t.Failed++
+						t.Error = "invalid colorhash signature"
+						jobs.Unlock()
+					}
+				}
 			}
 			if r.Error == "" && in.Data == nil {
 				p := entity.SimilarityPrint{Algorithm: extractor, FileUID: in.UID, Revision: in.Revision, Data: r.Data}
@@ -513,6 +529,20 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 			t.Processed++
 			jobs.Unlock()
 		}
+	}
+	if compact {
+		// EOF stops extraction without expanding the signature graph into pairs.
+		if err = stdin.Close(); err != nil {
+			return err
+		}
+		if err = cmd.Wait(); err != nil {
+			return err
+		}
+		setting.Generation = rnd.GenerateUID('s')
+		if t.Failed == 0 {
+			setting.Manifest = hex.EncodeToString(manifest.Sum(nil))
+		}
+		return publishColors(db, old.Generation, setting, colors)
 	}
 	var known []string
 	unchanged := old.Manifest != "" && old.Manifest == hex.EncodeToString(manifest.Sum(nil)) && t.Failed == 0

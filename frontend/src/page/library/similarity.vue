@@ -92,6 +92,7 @@
       </v-col>
       <v-col class="d-flex align-center ga-2 flex-wrap">
         <v-btn :disabled="!availabilityReady || !selected.length || busy" @click="refresh(false)">{{ $gettext("Search") }}</v-btn>
+        <v-btn v-if="request" @click="cancelSearch">{{ $gettext("Cancel Search") }}</v-btn>
         <v-btn :disabled="busy" @click="showSaved(false)">{{ $gettext("Saved Stacks") }}</v-btn>
         <v-btn v-if="canStack" :disabled="!availabilityReady || !selected.length || busy" @click="refresh(true)">{{ $gettext("Preview Stacks") }}</v-btn>
       </v-col>
@@ -127,9 +128,12 @@
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     <v-btn v-if="preview && stackable.length && !pending.length && !partial.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
-    <v-card v-for="(group, index) in groups" :key="group.Center.UID" variant="outlined" class="similarity-result-card my-3">
+    <v-card v-for="(group, index) in groups" :key="group.Center.UID"
+      v-memo="[group, filter, saved, busy, canStack, $config.deny('photos','update'), windowsShortcuts, $config.previewToken, $config.downloadToken, selectedFindings.includes(group.Version), choices[group.Version], preferred[group.Version]]"
+      variant="outlined" class="similarity-result-card my-3">
       <v-card-title class="d-flex align-center ga-2 flex-wrap">
         <input v-if="!saved && !$config.deny('photos','update')" type="checkbox" :checked="selectedFindings.includes(group.Version)"
+          :aria-describedby="'group-summary-' + index"
           :aria-label="$gettext('Select result') + ' · ' + group.Center.Name" @change="checkGroup(group, $event.target.checked)" />
         <similarity-compare :initial-review="() => $refs['suggestion-'+group.Version]?.[0]?.load()" :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
           :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: filter.Quorum } : null"
@@ -141,27 +145,9 @@
       <review-suggestion :ref="'suggestion-'+group.Version" :items="[group.Center,...group.Members]" :choice="choices[group.Version]" @choose="choose(group.Version,$event)" v-if="!saved && filter && !$config.deny('photos','update')" class="px-4"
         :review="{ Filter: filter, Version: group.Version, Confirmations: filter.Quorum }" />
       <v-card-text>
-        <v-list>
-          <v-list-item v-for="m in [group.Center, ...group.Members]" :key="m.UID">
-            <template v-if="m.Kind === 'photo'" #prepend>
-              <img loading="lazy" width="96" height="80" class="me-3" style="object-fit: contain" :src="thumbnail(m)" :alt="m.Name" />
-            </template>
-            <template #title>
-              <span v-if="m.Copy" class="text-wrap">{{ m.Name }}</span>
-              <a v-else :href="url(m)" class="text-wrap" target="_blank" rel="noopener">{{ m.Name }}</a>
-            </template>
-            <template #default>
-              <div class="text-medium-emphasis">
-                {{ fileDetails(m) }}<span v-if="saved || !canStack"> · SHA-1 {{ m.Hash }}</span>
-                <template v-if="m.Copy"> · {{ $gettext("Exact Copy") }}</template>
-                <template v-else-if="m.UID === (choices[group.Version]?.Preferred || preferred[group.Version] || group.PreferredUID) && m.Kind === 'photo'"> · {{ $gettext("Default Photo") }}</template>
-              </div>
-              <audio v-if="m.Kind === 'audio'" controls preload="none" :src="url(m)" />
-              <div v-if="m.Evidence">{{ m.Kind }} · {{ m.Evidence.length }} {{ $gettext("Confirmations") }}</div>
-              <div v-for="e in m.Evidence" :key="e.Algorithm">{{ e.Algorithm }} · {{ e.Score.toFixed(1) }}% · {{ $gettext("Raw Score") }} {{ e.Native.toFixed(2) }} · {{ e.Detail }}</div>
-            </template>
-          </v-list-item>
-        </v-list>
+        <group-files :group="group" :index="index" :show-hash="saved || !canStack"
+          :selectable="!saved && !$config.deny('photos','update')" :selected="selectedFindings.includes(group.Version)"
+          :preferred="choices[group.Version]?.Preferred || preferred[group.Version] || group.PreferredUID" />
         <v-btn v-if="windowsShortcuts && !saved && group.Members.some(m => m.Copy && m.Hash === group.Center.Hash)" :disabled="busy" class="me-2" @click="$refs.shortcuts.open(group.Center.Hash)">{{ $gettext("Review Windows shortcuts") }}</v-btn>
         <span v-if="group.Stacked">{{ $gettext("Already stacked") }}</span>
         <span v-else-if="!saved && !eligibleMembers(group).length" class="text-caption">{{ stackReason(group) }}</span>
@@ -198,6 +184,8 @@
 </template>
 
 <script>
+import { markRaw } from "vue";
+import GroupFiles from "./group-files.vue";
 import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
@@ -211,15 +199,15 @@ import WindowsShortcuts from "./windows-shortcuts.vue";
 
 export default {
   name: "PPageLibrarySimilarity",
-  components: { ReviewSuggestion, SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
+  components: { GroupFiles, ReviewSuggestion, SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
   data() {
     return {
       algorithms: [], availableIds: [], restoreGroupSelection: false, loadedScope: "", availabilityRequest: null, nextAvailability: 0, availabilityTimer: null, jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
-      page: 1, count: 25, total: 0, groups: [], pending: [],
+      page: 1, count: 25, shownPage: 1, shownCount: 25, total: 0, groups: [], pending: [],
       partial: [], includeIgnored: false, selectedFindings: [], distinctResult: null, reviewAlbum: "", windowsShortcuts: false, chosenGroup:null, chosenDefault:"", choices: {}, combineProgress: "", bulkDialog:false, bulkResult:null,
       view: "groups", pairSource: "", preview: false, saved: false, busy: false, searched: false,
-      error: "", timer: null, filter: null, revision: 0, disposed: false,
+      error: "", timer: null, filter: null, request: null, disposed: false,
       types: [
         { value: "all", title: this.$gettext("All") },
         { value: "photo", title: this.$gettext("Photos") },
@@ -309,21 +297,31 @@ export default {
       this.restoreGroupSelection = true;
       this.selected = [];
     },
+    // view stops background queries when switching to direct pair search.
     view(current, previous) {
-      if (previous === "groups") this.selectionByKind[this.kind] = [...this.selected];
+      if (previous === "groups") {
+        this.selectionByKind[this.kind] = [...this.selected];
+        this.cancelSearch();
+      }
     },
-    availabilityScope() {
+    // availabilityScope debounces typed file IDs but loads tabs and media types immediately.
+    availabilityScope(current, previous) {
       this.availabilityRequest?.abort();
       clearTimeout(this.availabilityTimer);
-      this.availabilityTimer = setTimeout(() => this.loadAvailability(), 200);
+      if (current.startsWith("photos/") && previous.startsWith("photos/") && this.pairSource) {
+        this.availabilityTimer = setTimeout(() => this.loadAvailability(), 200);
+      } else {
+        this.loadAvailability();
+      }
     },
     // options discards the previous filter and any outstanding response.
     options() {
       this.choices = {};
-      this.revision++;
+      this.cancelSearch();
+      this.filter = null;
+      this.error = "";
       this.page = 1; this.chosenGroup=null; this.bulkDialog=false; this.bulkResult=null;
       this.saved = false;
-      this.busy = false;
       this.groups = [];
       this.selectedFindings = [];
       this.preview = false;
@@ -339,23 +337,35 @@ export default {
     },
   },
   async mounted() {
-    await this.status(true);
-    await this.loadAvailability();
+    const scope = this.availabilityScope;
+    const catalog = this.status(true);
+    const available = this.loadAvailability(catalog);
+    const published = await catalog;
     await this.$nextTick();
-    await this.refresh(false);
+    // Overlap the default search with the visibility checks, but only display confirmed filters.
+    const early = !this.availabilityReady && this.availabilityScope === scope && published?.has("pdq") && !this.busy
+      ? this.refresh(false, false, available) : null;
+    const changed = await available;
+    await this.$nextTick();
     if (!this.disposed) {
       this.timer = setInterval(() => this.status(false), 3000);
+      if ((!early || changed) && this.availabilityScope === scope && !this.busy && !this.saved) {
+        await this.refresh(false);
+      } else {
+        await early;
+      }
     }
   },
   beforeUnmount() {
     this.disposed = true;
-    this.revision++;
+    this.cancelSearch();
     clearInterval(this.timer);
     clearTimeout(this.availabilityTimer);
     this.availabilityRequest?.abort();
   },
   methods: {
-    async loadAvailability() {
+    // loadAvailability intersects the choices with this user's visible data.
+    async loadAvailability(catalog = null) {
       const scope = this.availabilityScope;
       this.availabilityRequest?.abort();
       const request = new AbortController();
@@ -363,7 +373,7 @@ export default {
       this.nextAvailability = Date.now() + 60000;
       const params = this.view === "pairs" ? { view: "photos", file: this.pairSource } : { view: "groups", kind: this.kind };
       try {
-        const { data } = await api.get("similarity/algorithms", { params, signal: request.signal });
+        const [{ data }] = await Promise.all([api.get("similarity/algorithms", { params, signal: request.signal }), catalog]);
         if (request.signal.aborted || this.disposed || scope !== this.availabilityScope) return;
         const changedScope = this.loadedScope !== scope;
         this.loadedScope = scope;
@@ -373,7 +383,10 @@ export default {
           this.restoreGroupSelection = false;
           const selected = choices.filter(id => data.includes(id));
           if (choices.length && !selected.length && this.searchAlgorithms.length) selected.push(this.searchAlgorithms[0].ID);
-          if (JSON.stringify(selected) !== JSON.stringify(this.selected)) this.selected = selected;
+          if (JSON.stringify(selected) !== JSON.stringify(this.selected)) {
+            this.selected = selected;
+            return true;
+          }
         }
       } catch (err) {
         if (!request.signal.aborted) { this.loadedScope = ""; this.nextAvailability = Date.now() + 5000; this.failure(err); }
@@ -501,16 +514,6 @@ export default {
     threshold(id) {
       return id === "sha1" ? 100 : this.searchMinimum[id] ?? this.minimum[id];
     },
-    fileDetails(item) {
-      const details = [];
-      if (item.Size > 0) {
-        details.push(new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(item.Size / 1024) + " KB");
-      }
-      if (item.Width > 0 && item.Height > 0) {
-        details.push(item.Width + " × " + item.Height);
-      }
-      return details.join(" · ");
-    },
     algorithmTitle(id) {
       return this.photoVariantIds.has(id) ? id + "-photo" : id;
     },
@@ -524,14 +527,6 @@ export default {
       const remaining = this.selected.filter(id => !ids.has(id));
       this.selected = value ? [...remaining, ...ids] : remaining;
     },
-    // thumbnail opens the authenticated thumbnail for a visual comparison.
-    thumbnail(item) {
-      return this.$config.contentUri + "/t/" + item.Hash + "/" + this.$config.previewToken + "/tile_224";
-    },
-    // url opens the original through the existing authorized download endpoint.
-    url(item) {
-      return this.$config.apiUri + "/dl/" + item.Hash + "?t=" + encodeURIComponent(this.$config.downloadToken);
-    },
     // failure displays the server or network error.
     failure(err) {
       this.error = err.response?.data?.error || err.message;
@@ -543,8 +538,8 @@ export default {
         if (this.disposed) {
           return;
         }
-        const finished = Object.entries(this.jobs).some(([id, job]) => job.State === "running" && data.Jobs[id]?.State !== "running");
-        this.jobs = data.Jobs;
+        const finished = Object.keys(this.jobs).filter(id => this.jobs[id].State === "running" && data.Jobs[id]?.State !== "running");
+        if (initial || Object.keys(this.jobs).length || Object.keys(data.Jobs).length) this.jobs = data.Jobs;
         this.windowsShortcuts = !!data.WindowsShortcuts;
         if (initial) {
           this.algorithms = data.Algorithms;
@@ -553,9 +548,11 @@ export default {
             this.minimum[algorithm.ID] = setting?.Minimum ?? algorithm.Minimum;
             this.incremental[algorithm.ID] = setting?.Incremental ?? false;
           }
-        } else {
-          if ((finished || Date.now() >= this.nextAvailability) && !this.availabilityRequest) await this.loadAvailability();
-          if (finished && this.view === "groups" && this.searched && !this.saved) await this.refresh(this.preview, true);
+          return new Set(data.Settings?.map(setting => setting.Algorithm));
+        }
+        if ((finished.length || Date.now() >= this.nextAvailability) && !this.availabilityRequest) await this.loadAvailability();
+        if (!this.busy && this.view === "groups" && this.searched && !this.saved && finished.some(id => this.selected.includes(id))) {
+          await this.refresh(this.preview, true);
         }
       } catch (err) {
         this.failure(err);
@@ -588,44 +585,28 @@ export default {
         }
       }
     },
-    // showSaved lists the persisted memberships independently of the search thresholds.
-    async showSaved(keepPage = false) {
-      if (!keepPage) {
-        this.page = 1;
-      }
-      const revision = ++this.revision;
-      this.busy = true;
-      this.error = "";
-      try {
-        const params = { offset: (this.page - 1) * this.count, count: this.count };
-        const { data } = await api.get("similarity/stacks", { params });
-        if (revision === this.revision) {
-          this.saved = true;
-          this.preview = false;
-          this.groups = data.Groups;
-          this.selectedFindings = [];
-          this.pending = [];
-          this.partial = [];
-          this.total = data.Total;
-          this.searched = true;
-        }
-      } catch (err) {
-        this.failure(err);
-      } finally {
-        if (revision === this.revision) {
-          this.busy = false;
-        }
-      }
+    // cancelSearch restores pagination to the last page that actually loaded.
+    cancelSearch() {
+      if (!this.request) return;
+      this.request.abort();
+      this.request = null;
+      this.busy = false;
+      this.page = this.searched ? this.shownPage : 1;
+      if (this.searched) this.count = this.shownCount;
     },
-    // Both the search and the stack preview use the same minimum number of confirmations.
-    async refresh(preview, keepPage = false) {
-      if (this.disposed || !this.availabilityReady || this.view !== "groups" || !this.selected.length || !this.algorithms.length) {
+    // showSaved lists the persisted memberships independently of the search thresholds.
+    showSaved(keepPage = false) {
+      if (!keepPage) this.page = 1;
+      return this.loadPage(null, false);
+    },
+    // refresh uses the same confirmation count for normal searches and stack previews.
+    async refresh(preview, keepPage = false, availability = null) {
+      if (this.disposed || (!this.availabilityReady && !availability) || this.view !== "groups" || !this.selected.length || !this.algorithms.length) {
         return;
       }
       if (!keepPage) {
         this.page = 1;
       }
-      const revision = ++this.revision;
       const filter = {
         Minimum: Object.fromEntries(this.selected.map(id => [id, this.threshold(id)])),
         Maximum: Object.fromEntries(this.selected.map(id => [id,id === "sha1" ? 100 : this.searchMaximum[id] ?? 100])),
@@ -635,25 +616,46 @@ export default {
         Offset: (this.page - 1) * this.count,
         Count: this.count,
       };
+      return this.loadPage(filter, preview, availability);
+    },
+    // loadPage cancels superseded queries and only commits the latest authorized response.
+    async loadPage(filter, preview, availability = null) {
+      this.request?.abort();
+      const request = new AbortController();
+      const { signal } = request;
+      this.request = request;
       this.busy = true;
       this.error = "";
       try {
-        const { data } = await api.post("similarity/groups", filter);
-        if (revision === this.revision) {
-          this.saved = false;
-          this.filter = filter;
-          this.preview = preview;
-          this.pending = data.Pending;
-          this.partial = data.Partial || [];
-          this.groups = data.Groups;
-          this.selectedFindings = [];
-          this.total = data.Total;
-          this.searched = true;
-        }
+        const params = { offset: (this.page - 1) * this.count, count: this.count };
+        const response = filter ? api.post("similarity/groups", filter, { signal }) : api.get("similarity/stacks", { params, signal });
+        const [{ data }, changed] = await Promise.all([response, availability]);
+        if (signal.aborted || changed || (filter && !this.availabilityReady)) return;
+        this.saved = !filter;
+        this.filter = filter;
+        this.preview = preview;
+        this.pending = data.Pending || [];
+        this.partial = data.Partial || [];
+        this.groups = markRaw(data.Groups || []);
+        this.selectedFindings = [];
+        this.total = data.Total;
+        this.searched = true;
+        this.shownPage = this.page;
+        this.shownCount = this.count;
       } catch (err) {
+        if (signal.aborted) return;
+        this.cancelSearch();
+        if ([401, 403, 409].includes(err.response?.status)) {
+          this.groups = [];
+          this.selectedFindings = [];
+          this.filter = null;
+          this.total = 0;
+          this.searched = false;
+        }
         this.failure(err);
       } finally {
-        if (revision === this.revision) {
+        if (this.request === request) {
+          this.request = null;
           this.busy = false;
         }
       }

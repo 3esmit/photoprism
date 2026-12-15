@@ -72,6 +72,29 @@ body.dark-theme {
 
 .similarity-result-card.v-card--variant-outlined {
     border-color: rgba(var(--v-border-color), var(--v-border-opacity));
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 440px;
+}
+
+.similarity-result-card .similarity-files {
+    list-style: none;
+    padding: 8px 0;
+}
+
+.similarity-result-card .similarity-files > li {
+    display: flex;
+    align-items: center;
+    padding: 4px 0;
+    overflow-wrap: anywhere;
+}
+
+.similarity-result-card .similarity-files img {
+    flex: none;
+    object-fit: contain;
+}
+
+.similarity-result-card .similarity-files > li > div {
+    min-width: 0;
 }
 
 .v-card-title {

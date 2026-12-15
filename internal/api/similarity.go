@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,9 @@ import (
 
 // Similarity registers scan, review and stack operations for the library.
 func Similarity(router *gin.RouterGroup) {
+	if os.Getenv("PHOTOPRISM_SIMILARITY_READ_CACHE") == "true" {
+		go similarity.WarmGroupInputs(get.Config().Db())
+	}
 	group := router.Group("/similarity")
 	group.Use(func(c *gin.Context) {
 		if !get.Config().Settings().Features.Library {
@@ -202,7 +206,7 @@ func SimilaritySearchAlgorithms(c *gin.Context) {
 			AbortBadRequest(c, errors.New("invalid media type"))
 			return
 		}
-		ids, err = similarity.GroupAlgorithms(conf.Db().WithContext(ctx), s, kind)
+		ids, err = similarity.CachedGroupAlgorithms(conf.Db().WithContext(ctx), s, kind)
 	default:
 		AbortBadRequest(c, errors.New("invalid similarity view"))
 		return
@@ -289,7 +293,7 @@ func SearchSimilarityGroups(c *gin.Context) {
 		AbortBadRequest(c, err)
 		return
 	}
-	r, err := similarity.Groups(get.Config().Db().WithContext(c.Request.Context()), s, f)
+	r, err := similarity.CachedGroups(get.Config().Db().WithContext(c.Request.Context()), s, f)
 	if err != nil {
 		AbortUnexpectedError(c)
 		return

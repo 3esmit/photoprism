@@ -93,6 +93,16 @@ func GroupAlgorithms(db *gorm.DB, s *entity.Session, kind string) ([]string, err
 			}
 		}
 		visible := files(allowed)
+		if a.ID == "colorhash" && compactColorsEnabled(db) {
+			found, err := hasPublishedColors(db, scan, visible)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				ids = append(ids, a.ID)
+			}
+			continue
+		}
 		q := db.Table("similarity_matches AS m").Where("m.generation = ? AND m.algorithm = ?", scan.Generation, a.ID).
 			Joins("JOIN (?) AS l ON l.file_uid = m.left_uid AND l.file_hash = m.left_hash", visible).
 			Joins("JOIN (?) AS r ON r.file_uid = m.right_uid AND r.file_hash = m.right_hash", visible).

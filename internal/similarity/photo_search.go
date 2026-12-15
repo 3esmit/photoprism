@@ -86,27 +86,37 @@ type photoSelection struct {
 	sourceReady bool
 }
 
-// Keep metadata, permissions, stack membership and signatures on one snapshot.
-// Stack operations supply their own transaction for final locking reads.
+// loadPhotoSelection keeps metadata, permissions, stacks and signatures on one snapshot.
 func loadPhotoSelection(ctx context.Context, db *gorm.DB, conf *config.Config, s *entity.Session, q PhotoPairQuery, f Filter, only []string, fresh bool) (*photoSelection, error) {
 	db = db.WithContext(ctx)
 	if _, inTransaction := db.Statement.ConnPool.(gorm.TxCommitter); inTransaction {
-		return readPhotoSelection(db, conf, s, q, f, only, fresh)
+		// Both the bulk plan and the final locking reads bypass shared data.
+		return readPhotoSelection(db, conf, s, q, f, only, fresh, nil)
 	}
 	var opts *sql.TxOptions
 	if dsn.DialectFromDriver(db.Dialector.Name()) != dsn.DialectSQLite {
 		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 	}
 	var sel *photoSelection
+	var pending *photoCatalogEntry
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		sel, err = readPhotoSelection(tx, conf, s, q, f, only, fresh)
+		if !fresh && len(only) == 0 {
+			sel, pending, err = photoPairReads.read(tx, conf, s, q, f)
+		} else {
+			sel, err = readPhotoSelection(tx, conf, s, q, f, only, fresh, nil)
+		}
 		return err
 	}, opts)
+	if err == nil && pending != nil {
+		photoPairReads.publish(db, pending)
+	}
 	return sel, err
 }
 
-func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q PhotoPairQuery, f Filter, only []string, fresh bool) (*photoSelection, error) {
+// readPhotoSelection reads scoped files and prints. A non-nil inputs argument
+// builds a reusable snapshot, with file availability checked in each request.
+func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q PhotoPairQuery, f Filter, only []string, fresh bool, inputs *photoInputCache) (*photoSelection, error) {
 	alg, _ := Find("dhash")
 	scope := alg.scope(sourceQuery(db))
 	if s != nil {
@@ -126,8 +136,10 @@ func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q P
 	}
 	slices.Sort(ids)
 	var err error
-	if sel.centers, err = stackCenters(db); err != nil {
-		return nil, err
+	if inputs == nil {
+		if sel.centers, err = stackCenters(db); err != nil {
+			return nil, err
+		}
 	}
 	// Project file metadata once. A multi-algorithm join followed by ORDER BY
 	// can otherwise force MariaDB to sort BLOBs and repeatedly scan prints.
@@ -168,7 +180,10 @@ func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q P
 		return nil, ErrPairSource
 	}
 	slices.Sort(fileUIDs)
-	sel.inputs = preparePhotoInputs(conf, fingerprintVersion())
+	sel.inputs = inputs
+	if sel.inputs == nil {
+		sel.inputs = preparePhotoInputs(conf, fingerprintVersion())
+	}
 	readBatch := func(algorithm string, fileBatch []string) error {
 		// Both columns of the composite primary key are constrained. The
 		// bounded list contains only files admitted by the session's scope.
@@ -195,7 +210,11 @@ func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q P
 			row := &candidates[pos]
 			if !row.checked {
 				row.checked = true
-				if row.file.Item.Hash != "" {
+				if inputs != nil && row.file.Item.Hash != "" {
+					// The extractor hashes original bytes. Filesystem checks can
+					// still withhold this vote when the snapshot is used.
+					row.revision = inputRevision(inputs.version+row.file.Item.Hash, "", "")
+				} else if row.file.Item.Hash != "" {
 					row.revision, row.verifying = sel.inputs.revision(row.file.Item, row.mime, fresh)
 				}
 			}
@@ -246,13 +265,13 @@ func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q P
 	files := make([]photoMatchFile, 0, len(candidates))
 	for i := range candidates {
 		row := &candidates[i]
-		if len(row.file.Prints) < f.Quorum {
+		if inputs == nil && len(row.file.Prints) < f.Quorum {
 			continue
 		}
 		uid := row.file.Item.FileUID
 		files = append(files, row.file)
 		sel.revisions[uid] = row.revision
-		if row.mime != "image/jpeg" || fs.FileType(row.file.Item.Name) != fs.ImageJpeg {
+		if len(row.file.Prints) > 0 && (row.mime != "image/jpeg" || fs.FileType(row.file.Item.Name) != fs.ImageJpeg) {
 			sel.preview[uid] = true
 		}
 		if uid == q.FileUID {
@@ -260,13 +279,20 @@ func readPhotoSelection(db *gorm.DB, conf *config.Config, s *entity.Session, q P
 		}
 	}
 	sel.catalog, err = newPhotoMatchCatalog(files, sel.centers, f)
-	if err == nil {
-		sel.catalog.excluded, err = reviewDecisions(db, s, f.IncludeIgnored)
+	if inputs != nil || err != nil {
+		return sel, err
 	}
+	return sel, sel.readDecisions(db, s)
+}
+
+// readDecisions applies current user and library exclusions to a request.
+func (sel *photoSelection) readDecisions(db *gorm.DB, s *entity.Session) error {
+	var err error
+	sel.catalog.excluded, err = reviewDecisions(db, s, sel.catalog.filter.IncludeIgnored)
 	if err == nil {
 		sel.catalog.distinct, err = loadDistinctPhotos(db)
 	}
-	return sel, err
+	return err
 }
 
 func photoFilterKey(q PhotoPairQuery, f Filter) string {
