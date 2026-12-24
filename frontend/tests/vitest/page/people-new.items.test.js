@@ -7,6 +7,9 @@ import { ref } from "vue";
 
 import PPageFaces from "page/people/new.vue";
 import Face from "model/face";
+import { $session } from "app/session";
+import $api from "common/api";
+import { getAppStorage } from "common/storage";
 import typeaheadCache from "common/typeahead-cache";
 
 const people = [
@@ -45,7 +48,7 @@ describe("PPageFaces tiles", () => {
       global: {
         mocks: {
           $gettext: (msg) => msg,
-          $notify: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), blockUI: vi.fn(), unblockUI: vi.fn() },
+          $notify: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), success: vi.fn(), blockUI: vi.fn(), unblockUI: vi.fn() },
           $config: {
             values: {},
             get: vi.fn(() => false),
@@ -97,6 +100,21 @@ describe("PPageFaces tiles", () => {
     await wrapper.vm.$nextTick();
     expect(wrapper.find(".action-review-faces").exists()).toBe(false);
   });
+  it("suggests the last saved person first on the next focused tile", async () => {
+    const vm = wrapper.vm;
+    const userUID = "us6sg6b2h8njw0sw";
+    vi.spyOn($session, "getUserUID").mockReturnValue(userUID);
+    vi.spyOn($api, "put").mockResolvedValueOnce({ data: { SubjUID: people[1].UID, Name: people[1].Name } });
+    await vm.onSelectPerson(vm.results[0], people[1]);
+    await vm.onFocusName(vm.results[1]);
+    await flushPromises();
+    const boxes = wrapper.findAllComponents(VComboboxStub);
+    expect(boxes[0].props("items")).toEqual([people[1], people[0]]);
+    expect(boxes[1].props("items")).toEqual([]);
+    expect(vm.people).toEqual(people);
+    getAppStorage().removeItem("people.lastAssigned." + userUID);
+  });
+
   it("hands every unfocused tile an empty list", () => {
     const boxes = wrapper.findAllComponents(VComboboxStub);
     expect(boxes).toHaveLength(3);
