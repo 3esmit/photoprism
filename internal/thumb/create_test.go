@@ -13,6 +13,14 @@ import (
 	"github.com/photoprism/photoprism/pkg/fs"
 )
 
+func TestFromFileRejectsMediaBeforeOpening(t *testing.T) {
+	cache := t.TempDir()
+	for _, name := range []string{"missing.MOV", "missing.mp4", "missing.opus", "missing.MP3"} {
+		_, err := FromFile(name, "2cad9168fa6acc5c5c2965ddf6ec465ca42fd818", cache, 224, 224, OrientationNormal)
+		require.ErrorIs(t, err, ErrNotCached)
+	}
+}
+
 func TestResampleOptions(t *testing.T) {
 	t.Run("ResamplePngFillCenter", func(t *testing.T) {
 		method, filter, format := ResampleOptions(ResamplePng, ResampleFillCenter, ResampleDefault)

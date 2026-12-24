@@ -131,9 +131,9 @@ func AlbumCover(router *gin.RouterGroup) {
 		var thumbnail string
 
 		if thumbName == thumb.Cover {
-			thumbnail, err = coverFile(conf, fileName, &f)
+			thumbnail, err = coverFile(c.Request.Context(), conf, fileName, &f)
 		} else {
-			thumbnail, err = thumbFile(conf, conf.ThumbUncached(), fileName, f.FileHash, size, f.FileOrientation)
+			thumbnail, err = thumbFile(c.Request.Context(), conf, conf.ThumbUncached(), fileName, &f, size)
 		}
 
 		if err != nil {
