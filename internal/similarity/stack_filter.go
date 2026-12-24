@@ -53,6 +53,9 @@ func (f Filter) exactSHA1() Filter {
 }
 
 func saveStack(tx *gorm.DB, members []string, center string) error {
+	if err := checkDistinctCombination(tx, members, center); err != nil {
+		return err
+	}
 	for _, uid := range members {
 		var old entity.SimilarityStackMember
 		r := tx.Where("photo_uid = ?", uid).Limit(1).Find(&old)

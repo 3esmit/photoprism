@@ -30,6 +30,8 @@ type photoMatchCatalog struct {
 	starts, owners []int
 	byFile         map[string]int
 	centers        map[string]string
+	excluded       map[pair]bool
+	distinct       distinctPhotos
 	filter         Filter
 	algorithms     []string
 	index          map[string]*photoBlockIndex
@@ -251,6 +253,10 @@ func (c *photoMatchCatalog) page(ctx context.Context, source string, after photo
 		return false, nil
 	}
 	push := func(p photoCandidate) (bool, error) {
+		a, b := c.files[p.a].Item, c.files[p.b].Item
+		if c.excluded[findingPairKey(a, b)] || c.distinct.separates(a, b) {
+			return false, nil
+		}
 		batch = append(batch, p)
 		if len(batch) == batchSize {
 			return flush()

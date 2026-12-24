@@ -31,6 +31,8 @@ var Entities = Tables{
 	"similarity_prints":             &SimilarityPrint{},
 	"similarity_matches":            &SimilarityMatch{},
 	"similarity_stack_members":      &SimilarityStackMember{},
+	"similarity_review_decisions":   &SimilarityReviewDecision{},
+	"similarity_distinct_pairs":     &SimilarityDistinctPair{},
 	migrate.Migration{}.TableName(): &migrate.Migration{},
 	migrate.Version{}.TableName():   &migrate.Version{},
 	Error{}.TableName():             &Error{},

@@ -64,10 +64,11 @@ describe("Library similarity", () => {
     vm.kind = "photo-in-video";
     Similarity.watch.kind.call(vm, "photo-in-video", "video");
     expect(vm.selected).toEqual(["pdq-photo-in-video"]);
+    Similarity.watch.selected.call(vm);
     expect(Similarity.computed.canStack.call(vm)).toBe(false);
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: { Groups: [], Pending: [], Total: 0 } });
     await vm.refresh(false);
-    expect(post.mock.calls[0][1]).toMatchObject({ Kind: "all", Minimum: { "pdq-photo-in-video": 88 } });
+    expect(post.mock.calls[0][1]).toMatchObject({ Kind: "all", Quorum: 1, Minimum: { "pdq-photo-in-video": 88 } });
     vm.kind = "video";
     Similarity.watch.kind.call(vm, "video", "photo-in-video");
     expect(vm.selected).toEqual(["vpdq"]);
@@ -87,15 +88,16 @@ describe("Library similarity", () => {
     await vm.apply();
     expect(post.mock.calls[1]).toEqual(["similarity/stacks", { Filter: vm.filter, Versions: ["reviewed"], Preferred: { reviewed: "selected" } }]);
   });
-  it("searches by media type, order and page and reports missing scans", async () => {
+  it("applies the required confirmations and score ranges to ordinary searches and pagination", async () => {
     const vm = context();
     vm.kind = "audio";
     vm.order = "count";
     vm.page = 2;
     vm.searchMinimum.pdq = 91.5;
+    vm.searchMaximum.pdq = 98;
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: { Groups: [], Pending: ["pdq"], Total: 0 } });
     await vm.refresh(false, true);
-    expect(post.mock.calls[0][1]).toMatchObject({ Kind: "audio", Order: "count", Quorum: 1, Offset: 25, Minimum: { pdq: 91.5, dhash: 92 } });
+    expect(post.mock.calls[0][1]).toMatchObject({ Kind: "audio", Order: "count", Quorum: 2, Offset: 25, Minimum: { pdq: 91.5, dhash: 92 }, Maximum: { pdq: 98, dhash: 100 } });
     expect(vm.pending).toEqual(["pdq"]);
     vm.scan = vi.fn();
     await vm.runPending();

@@ -65,6 +65,15 @@ body.dark-theme {
 
 /* Cards */
 
+.similarity-result-card.v-card--variant-outlined,
+.similarity-result-card .v-card-subtitle {
+    color: rgb(var(--v-theme-on-background));
+}
+
+.similarity-result-card.v-card--variant-outlined {
+    border-color: rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
 .v-card-title {
     padding: 12px 20px;
 }

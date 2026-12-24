@@ -22,10 +22,11 @@ type BulkResult struct {
 }
 
 type bulkPlan struct {
-	centers map[string]string
-	claimed map[string]bool
-	groups  []Group
-	skipped int
+	centers  map[string]string
+	distinct distinctPhotos
+	claimed  map[string]bool
+	groups   []Group
+	skipped  int
 }
 
 // add keeps a star of direct matches. It never merges two existing stacks
@@ -47,9 +48,15 @@ func (p *bulkPlan) add(center Item, members []Item) {
 			p.skipped++
 			continue
 		}
-		if root == "" {
-			root = other
+		nextRoot := root
+		if nextRoot == "" {
+			nextRoot = other
 		}
+		if len(p.distinct) != 0 && !p.canAdd(center, member, selected, nextRoot) {
+			p.skipped++
+			continue
+		}
+		root = nextRoot
 		selected = append(selected, Member{Item: member})
 	}
 	if len(selected) == 0 {
@@ -65,6 +72,36 @@ func (p *bulkPlan) add(center Item, members []Item) {
 		p.claimed[m.UID] = true
 	}
 	p.groups = append(p.groups, g)
+}
+
+func (p *bulkPlan) canAdd(center, member Item, selected []Member, root string) bool {
+	if p.distinct[member.UID][center.UID] {
+		return false
+	}
+	for _, previous := range selected {
+		if p.distinct[member.UID][previous.UID] {
+			return false
+		}
+	}
+	if root != "" {
+		compatible := func(uid string) bool {
+			for peer := range p.distinct[uid] {
+				if p.centers[peer] == root {
+					return false
+				}
+			}
+			return true
+		}
+		if !compatible(center.UID) || !compatible(member.UID) {
+			return false
+		}
+		for _, previous := range selected {
+			if !compatible(previous.UID) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (p *bulkPlan) save(tx *gorm.DB, session *entity.Session, result *BulkResult) error {
@@ -149,7 +186,11 @@ func StackAllGroups(ctx context.Context, db *gorm.DB, session *entity.Session, f
 		if err != nil {
 			return err
 		}
-		plan := bulkPlan{centers: centers, claimed: make(map[string]bool)}
+		distinct, err := loadDistinctPhotos(tx)
+		if err != nil {
+			return err
+		}
+		plan := bulkPlan{centers: centers, distinct: distinct, claimed: make(map[string]bool)}
 		for _, g := range res.Groups {
 			if g.Stacked || g.NativeStack {
 				plan.skipped++
@@ -186,7 +227,7 @@ func StackAllPairs(ctx context.Context, conf *config.Config, session *entity.Ses
 	err = conf.Db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		query.Count, query.Cursor = 250, ""
 		query.consume = func(c *hashCatalog, source int) error {
-			plan := bulkPlan{centers: c.centers, claimed: make(map[string]bool)}
+			plan := bulkPlan{centers: c.centers, distinct: c.distinct, claimed: make(map[string]bool)}
 			position := pairPosition{-1, -1}
 			var anchor Item
 			var members []Item

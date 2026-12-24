@@ -155,21 +155,21 @@ func TestRank(t *testing.T) {
 	}
 	f := Filter{Minimum: map[string]float64{"ahash": 90, "phash": 90, "pdq": 90}, Kind: "all", Quorum: 1}
 	require.NoError(t, f.Validate())
-	ranked := rank(items, votes, f)
+	ranked := rank(items, votes, f, nil)
 	require.Equal(t, "f", ranked[0].Center.UID)
 	require.Equal(t, "e", ranked[0].Members[0].UID)
 	f.Kind = "photo"
 	f.Order = "count"
-	ranked = rank(items, votes, f)
+	ranked = rank(items, votes, f, nil)
 	for _, g := range ranked {
 		for _, m := range g.Members {
 			require.Equal(t, "photo", m.Kind)
 		}
 	}
 	f.Kind = "all"
-	require.Equal(t, "a", rank(items, votes, f)[0].Center.UID)
+	require.Equal(t, "a", rank(items, votes, f, nil)[0].Center.UID)
 	f.Quorum = 2
-	require.Len(t, rank(items, votes, f), 1)
+	require.Len(t, rank(items, votes, f, nil), 1)
 	f.Minimum["other"] = 100
 	require.Error(t, f.Validate())
 }
