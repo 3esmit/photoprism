@@ -213,11 +213,15 @@ func (ind *Index) Run(o IndexOptions) (found fs.Done, updated int, runErr error)
 
 	// enqueueRelated queues unprocessed related files as one indexing job.
 	enqueueRelated := func(mf *MediaFile) {
-		related, relErr := mf.RelatedFiles(ind.conf.Settings().StackSequences())
+		related := RelatedFiles{Main: mf, Files: MediaFiles{mf}}
+		if !o.AudioOnly {
+			var relErr error
+			related, relErr = mf.RelatedFiles(ind.conf.Settings().StackSequences())
 
-		if relErr != nil {
-			log.Warnf("index: %s", relErr)
-			return
+			if relErr != nil {
+				log.Warnf("index: %s", relErr)
+				return
+			}
 		}
 
 		// Related files whose names are not portable are not indexed.
@@ -366,6 +370,10 @@ func (ind *Index) Run(o IndexOptions) (found fs.Done, updated int, runErr error)
 
 			found[fileName] = fs.Found
 
+			if o.AudioOnly && media.FromName(fileName) != media.Audio {
+				return nil
+			}
+
 			// Defer changed XMP sidecars until all main files have been visited. On a forced
 			// rescan every main file is reindexed and re-reads its sidecar, so the per-sidecar
 			// stat and main-file lookup are skipped here to avoid redundant work at scale.
@@ -436,8 +444,10 @@ func (ind *Index) Run(o IndexOptions) (found fs.Done, updated int, runErr error)
 			}
 
 			// Create JSON sidecar file, if needed.
-			if err = mf.CreateExifToolJson(ind.convert); err != nil {
-				log.Warnf("index: %s", err)
+			if !o.AudioOnly {
+				if err = mf.CreateExifToolJson(ind.convert); err != nil {
+					log.Warnf("index: %s", err)
+				}
 			}
 
 			enqueueRelated(mf)

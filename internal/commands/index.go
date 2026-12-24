@@ -26,6 +26,10 @@ var IndexCommand = &cli.Command{
 
 var indexFlags = []cli.Flag{
 	&cli.BoolFlag{
+		Name:  "audio-only",
+		Usage: "index standalone audio originals without moving or stacking files",
+	},
+	&cli.BoolFlag{
 		Name:    "force",
 		Aliases: []string{"f"},
 		Usage:   "rescan all originals, including unchanged files",
@@ -45,6 +49,10 @@ var indexFlags = []cli.Flag{
 // indexAction indexes all photos in originals directory (photo library)
 func indexAction(ctx *cli.Context) error {
 	start := time.Now()
+	audioOnly := ctx.Bool("audio-only")
+	if audioOnly && ctx.Bool("cleanup") {
+		return cli.Exit("audio-only cannot be combined with cleanup", 2)
+	}
 
 	conf, err := InitConfig(ctx)
 
@@ -83,14 +91,23 @@ func indexAction(ctx *cli.Context) error {
 		indexStart := time.Now()
 		convert := conf.Settings().Index.Convert && conf.SidecarWritable()
 		opt := photoprism.NewIndexOptions(subPath, ctx.Bool("force"), convert, true, false, !ctx.Bool("archived"), conf)
+		if audioOnly {
+			opt.AudioOnly, opt.Stack, opt.Convert = true, false, false
+			opt.DetectFaces, opt.DetectNsfw, opt.DetectNSFWLabels, opt.GenerateLabels = false, false, false, false
+		}
 
 		var runErr error
 
 		if found, indexed, runErr = w.Run(opt); errors.Is(runErr, photoprism.ErrFaceMigration) {
 			return faceMigrationExit("index", conf)
+		} else if audioOnly && runErr != nil {
+			return cli.Exit(runErr, 1)
 		}
 
 		log.Infof("index: updated %s [%s]", english.Plural(indexed, "file", "files"), time.Since(indexStart))
+	}
+	if audioOnly {
+		return nil
 	}
 
 	// Remove missing files from search results.

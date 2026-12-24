@@ -173,6 +173,8 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 			result.Err = fmt.Errorf("index: failed indexing %s, unknown photo uid %s (%s)", logName, photoUID, photoQuery.Error)
 			return result
 		}
+	case !fileExists && o.AudioOnly:
+		// A recording found by the audio-only pass is a standalone item.
 	case !fileExists:
 		// Find existing photo by matching path and name.
 		if photoQuery = entity.UnscopedDb().First(&photo, "photo_path = ? AND photo_name = ?", filePath, fullBase); photoQuery.Error == nil || fileBase == fullBase || !o.Stack {
@@ -229,7 +231,7 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 	}
 
 	// Found a photo?
-	photoExists = photoQuery.Error == nil
+	photoExists = photoQuery != nil && photoQuery.Error == nil
 
 	// Detect changes in existing files.
 	if fileExists {
@@ -284,7 +286,9 @@ func (ind *Index) UserMediaFile(m *MediaFile, o IndexOptions, originalName, phot
 	// Try to recover photo metadata from backup if not exists.
 	if !photoExists {
 		photo.PhotoQuality = -1
+	}
 
+	if !photoExists && !o.AudioOnly {
 		if o.Stack {
 			photo.PhotoStack = entity.IsStackable
 		}
