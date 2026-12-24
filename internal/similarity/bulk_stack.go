@@ -16,12 +16,14 @@ import (
 
 // BulkResult counts the groups actually changed and the files added.
 type BulkResult struct {
+	TextReview                                   int
 	Groups, Added, Skipped                       int
 	Eligible, Indexed, Missing, Stale, Verifying int
 	Pending, Partial                             []string
 }
 
 type bulkPlan struct {
+	reviewed bool
 	centers  map[string]string
 	distinct distinctPhotos
 	claimed  map[string]bool
@@ -105,6 +107,32 @@ func (p *bulkPlan) canAdd(center, member Item, selected []Member, root string) b
 }
 
 func (p *bulkPlan) save(tx *gorm.DB, session *entity.Session, result *BulkResult) error {
+	if !p.reviewed {
+		groups := make([]Group, 0, len(p.groups))
+		for _, g := range p.groups {
+			if err := tx.Statement.Context.Err(); err != nil {
+				return err
+			}
+			items := []Item{g.Center}
+			for _, m := range g.Members {
+				items = append(items, m.Item)
+			}
+			if reviewImageText(tx.Statement.Context, items, false).needsReview() {
+				result.TextReview++
+				p.skipped++
+				continue
+			}
+			groups = append(groups, g)
+		}
+		p.groups = groups
+		p.claimed = make(map[string]bool)
+		for _, g := range groups {
+			p.claimed[g.Center.UID] = true
+			for _, m := range g.Members {
+				p.claimed[m.UID] = true
+			}
+		}
+	}
 	// Lock all selected photos in a consistent order before checking memberships.
 	ids := make([]string, 0, len(p.claimed)+len(p.groups))
 	seen := make(map[string]bool)

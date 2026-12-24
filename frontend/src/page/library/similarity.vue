@@ -4,7 +4,7 @@
       <v-btn value="groups">{{ $gettext("Groups") }}</v-btn>
       <v-btn value="pairs" @click="pairSource = ''">{{ $gettext("Photo Pairs") }}</v-btn>
     </v-btn-toggle>
-    <photo-pairs v-if="view === 'pairs'" :source="pairSource" :algorithms="algorithms" />
+    <photo-pairs v-if="view === 'pairs'" :source="pairSource" :algorithms="searchAlgorithms" :ready="availabilityReady" @source-change="pairSource = $event" />
     <template v-else>
     <v-expansion-panels class="mb-4">
       <v-expansion-panel :title="$gettext('Scans and Thresholds')">
@@ -26,11 +26,12 @@
                     <v-checkbox
                       :model-value="group.allSelected"
                       :indeterminate="group.someSelected && !group.allSelected"
-                      :disabled="!group.selectable.length"
+                      v-if="group.selectable.length"
                       :label="group.id"
                       hide-details
                       @update:model-value="selectGroup(group, $event)"
                     />
+                    <span v-else>{{ group.id }}</span>
                   </div>
                 </th>
               </tr>
@@ -39,7 +40,8 @@
                   <td>
                     <div class="d-flex align-center" :class="{ 'ps-6': group.children.length > 1 }">
                       <v-icon v-if="group.children.length > 1" icon="mdi-subdirectory-arrow-right" size="small" class="me-2" aria-hidden="true" />
-                      <v-checkbox v-model="selected" :value="a.ID" :label="algorithmTitle(a.ID)" :disabled="!searchAlgorithmIds.has(a.ID)" hide-details />
+                      <v-checkbox v-model="selected" :value="a.ID" :label="algorithmTitle(a.ID)" v-if="searchAlgorithmIds.has(a.ID)" hide-details />
+                      <span v-else>{{ algorithmTitle(a.ID) }}</span>
                     </div>
                   </td>
                   <td><span v-if="a.ID === 'sha1'">100%</span><v-number-input v-else v-model="minimum[a.ID]" :min="0" :max="100" :precision="1" control-variant="hidden" suffix="%" hide-details /></td>
@@ -61,7 +63,7 @@
       <v-col cols="12" sm="6" lg="5">
         <v-autocomplete
           v-model="selected"
-          :items="searchAlgorithms"
+          :items="searchAlgorithms" :loading="!!availabilityRequest" :no-data-text="$gettext('No algorithms with searchable data')"
           item-value="ID"
           :item-title="a => algorithmTitle(a.ID)"
           :label="$gettext('Search Algorithms')"
@@ -74,6 +76,7 @@
             <span v-else-if="index === 1" class="ms-1">+{{ selected.length - 1 }}</span>
           </template>
         </v-autocomplete>
+          <span v-if="availabilityReady && !searchAlgorithms.length" class="text-caption" role="status">{{ $gettext("No algorithms with searchable data") }}</span>
       </v-col>
       <v-col cols="12" sm="6" lg="2"><v-select v-model="order" :items="sorts" item-title="title" :label="$gettext('Sort Order')" hide-details /></v-col>
       <v-col cols="12" sm="6" lg="3">
@@ -82,20 +85,20 @@
       </v-col>
       <v-col cols="12" sm="4"><stack-filter v-model="stackMode" /></v-col>
       <v-col cols="auto"><v-checkbox v-model="includeIgnored" :label="$gettext('Include ignored results')" density="compact" hide-details /></v-col>
-      <v-col v-for="id in selected" :key="id" cols="12" md="6" lg="4">
+      <v-col v-for="id in selected.filter(id => searchAlgorithmIds.has(id))" :key="id" cols="12" md="6" lg="4">
         <div v-if="id === 'sha1'" class="pa-2">SHA-1 · 100%</div>
         <score-range v-else :label="algorithmTitle(id)" :model-value="[threshold(id), searchMaximum[id] ?? 100]"
           @update:model-value="setRange(id,$event)" />
       </v-col>
       <v-col class="d-flex align-center ga-2 flex-wrap">
-        <v-btn :disabled="!selected.length || busy" @click="refresh(false)">{{ $gettext("Search") }}</v-btn>
+        <v-btn :disabled="!availabilityReady || !selected.length || busy" @click="refresh(false)">{{ $gettext("Search") }}</v-btn>
         <v-btn :disabled="busy" @click="showSaved(false)">{{ $gettext("Saved Stacks") }}</v-btn>
-        <v-btn v-if="canStack" :disabled="!selected.length || busy" @click="refresh(true)">{{ $gettext("Preview Stacks") }}</v-btn>
+        <v-btn v-if="canStack" :disabled="!availabilityReady || !selected.length || busy" @click="refresh(true)">{{ $gettext("Preview Stacks") }}</v-btn>
       </v-col>
     </v-row>
     <similarity-batch v-if="!saved && !$config.deny('photos','update')" :count="checkedGroups.length" :total="groups.length"
       :payload="{ Filter: filter, Confirmations: filter?.Quorum, Versions: checkedGroups.map(group => group.Version) }"
-      :reviews="checkedGroups.map(group => ({ Filter: filter, Version: group.Version, Confirmations: filter.Quorum }))" :disabled="busy"
+      :choices="choices" :disabled="busy"
       @select-all="checkAllGroups" @done="finishBatch" />
     <v-alert v-if="distinctResult" type="success" density="compact" closable @click:close="distinctResult = null">
       {{ $gettext("Pairs marked distinct") }} {{ distinctResult.DistinctCount }} · {{ $gettext("Stacks saved") }} {{ distinctResult.StackCount }}
@@ -113,10 +116,14 @@
       {{ $gettext("Sequence created") }}
       <v-btn variant="text" :to="{name: 'album', params: {album: reviewAlbum, slug: 'view'}}">{{ $gettext("Open sequence") }}</v-btn>
     </v-alert>
-    <v-alert v-if="bulkResult" type="success" density="compact" closable class="mt-4">
-      {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
+    <div v-if="combineProgress" role="status">{{ $gettext("Combine all results") }} · {{ combineProgress }}</div>
+    <v-alert v-if="bulkResult" :type="bulkResult.Error ? 'warning' : 'success'" density="compact" closable class="mt-4">
+      {{ $gettext("Stacks changed") }} {{ bulkResult.Stacks }} · {{ $gettext("Sequences") }} {{ bulkResult.Sequences }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
+      <div v-for="(n, reason) in bulkResult.Reasons" :key="reason">{{ reason }} · {{ n }}</div>
+      <div v-if="bulkResult.Error" role="alert">{{ bulkResult.Error }}</div>
     </v-alert>
-    <v-btn v-if="searched && !saved && canStack && total > 0" class="mt-4" :disabled="busy || stackMode === 'stacked'" color="primary" @click="bulkDialog = true">{{ $gettext("Stack all") }}</v-btn>
+    <v-btn v-if="searched && !saved && canStack && total > 0" class="mt-4" :disabled="busy || stackMode === 'stacked'" color="primary" @click="bulkDialog = true">{{ $gettext("Combine all results") }}</v-btn>
+    <v-select :model-value="count" :items="[25,50,100]" :label="$gettext('Items per page')" density="compact" hide-details style="max-width:12rem" @update:model-value="resizePage" />
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     <v-btn v-if="preview && stackable.length && !pending.length && !partial.length && canStack" class="mt-4" color="primary" @click="apply">{{ $gettext("Stack These Results") }}</v-btn>
     <div v-if="searched && !pending.length && !groups.length && !busy" class="pa-4">{{ $gettext("No matching items found.") }}</div>
@@ -124,25 +131,16 @@
       <v-card-title class="d-flex align-center ga-2 flex-wrap">
         <input v-if="!saved && !$config.deny('photos','update')" type="checkbox" :checked="selectedFindings.includes(group.Version)"
           :aria-label="$gettext('Select result') + ' · ' + group.Center.Name" @change="checkGroup(group, $event.target.checked)" />
-        <similarity-compare :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
+        <similarity-compare :initial-review="() => $refs['suggestion-'+group.Version]?.[0]?.load()" :ref="'comparison-' + group.Center.UID" :items="[group.Center,...group.Members]" :filter="saved ? null : filter"
           :review="!saved && filter && !$config.deny('photos','update') ? { Filter: filter, Version: group.Version, Confirmations: filter.Quorum } : null"
           :previous-finding="index > 0 || page > 1" :next-finding="index + 1 < groups.length || page * count < total"
           @navigate="moveComparison(index, $event)" @reviewed="finishComparison(group, index, $event)" />
         <span class="text-wrap">{{ group.Center.Name }}</span>
       </v-card-title>
       <v-card-subtitle>{{ $gettext("Matches") }} · {{ group.Members.length }}</v-card-subtitle>
-      <review-suggestion v-if="!saved && filter && !$config.deny('photos','update')" class="px-4"
+      <review-suggestion :ref="'suggestion-'+group.Version" :items="[group.Center,...group.Members]" :choice="choices[group.Version]" @choose="choose(group.Version,$event)" v-if="!saved && filter && !$config.deny('photos','update')" class="px-4"
         :review="{ Filter: filter, Version: group.Version, Confirmations: filter.Quorum }" />
       <v-card-text>
-        <v-radio-group
-          v-if="preview && canStack && group.Center.Kind === 'photo' && stackable.includes(group)"
-          :model-value="preferred[group.Version] ?? group.PreferredUID"
-          :label="$gettext('Default Photo')"
-          hide-details
-          @update:model-value="preferred[group.Version] = $event"
-        >
-          <v-radio v-for="item in [group.Center, ...group.Members].filter(m => !m.Copy)" :key="item.UID" :value="item.UID" :label="item.Name" />
-        </v-radio-group>
         <v-list>
           <v-list-item v-for="m in [group.Center, ...group.Members]" :key="m.UID">
             <template v-if="m.Kind === 'photo'" #prepend>
@@ -154,9 +152,9 @@
             </template>
             <template #default>
               <div class="text-medium-emphasis">
-                {{ fileDetails(m) }}
+                {{ fileDetails(m) }}<span v-if="saved || !canStack"> · SHA-1 {{ m.Hash }}</span>
                 <template v-if="m.Copy"> · {{ $gettext("Exact Copy") }}</template>
-                <template v-else-if="m.UID === (preferred[group.Version] ?? group.PreferredUID) && m.Kind === 'photo'"> · {{ $gettext("Default Photo") }}</template>
+                <template v-else-if="m.UID === (choices[group.Version]?.Preferred || preferred[group.Version] || group.PreferredUID) && m.Kind === 'photo'"> · {{ $gettext("Default Photo") }}</template>
               </div>
               <audio v-if="m.Kind === 'audio'" controls preload="none" :src="url(m)" />
               <div v-if="m.Evidence">{{ m.Kind }} · {{ m.Evidence.length }} {{ $gettext("Confirmations") }}</div>
@@ -176,13 +174,13 @@
     <v-pagination v-if="total > count" v-model="page" :length="Math.ceil(total/count)" @update:model-value="saved ? showSaved(true) : refresh(preview, true)" />
     </template>
     <v-dialog v-model="bulkDialog" :persistent="false" max-width="600">
-      <v-card :title="$gettext('Stack all')">
+      <v-card :title="$gettext('Combine all results')">
         <v-card-text>
-          {{ $gettext("Stack eligible results from every page using the current filters and confirmation count?") }}
-          <p class="mt-3">{{ $gettext("Matches that would join different stacks or overlapping groups are skipped.") }}</p>
+          {{ $gettext("Combine results from every page using the suggested actions and your changes?") }}
+          <p class="mt-3">{{ $gettext("Results requiring manual review are skipped. The server checks each finding again before applying it.") }}</p>
           <p v-if="pending.length || partial.length" class="mt-3">{{ $gettext("The search has partial coverage. Only results found so far will be considered.") }}</p>
         </v-card-text>
-        <v-card-actions><v-btn @click="bulkDialog=false">{{ $gettext("Cancel") }}</v-btn><v-btn :disabled="busy" color="primary" @click="stackAll">{{ $gettext("Stack all") }}</v-btn></v-card-actions>
+        <v-card-actions><v-btn @click="bulkDialog=false">{{ $gettext("Cancel") }}</v-btn><v-btn :disabled="busy" color="primary" @click="stackAll">{{ $gettext("Combine all results") }}</v-btn></v-card-actions>
       </v-card>
     </v-dialog>
     <v-dialog :persistent="false" :model-value="!!chosenGroup" max-width="600" @update:model-value="chosenGroup=null">
@@ -204,6 +202,7 @@ import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
 import SimilarityBatch from "./similarity-batch.vue";
+import { combineResults } from "./combine-results";
 import ReviewSuggestion from "./review-suggestion.vue";
 import { nextFindingIndex } from "./next-similarity-finding";
 import api from "common/api";
@@ -215,10 +214,10 @@ export default {
   components: { ReviewSuggestion, SimilarityBatch, PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
   data() {
     return {
-      algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
+      algorithms: [], availableIds: [], restoreGroupSelection: false, loadedScope: "", availabilityRequest: null, nextAvailability: 0, availabilityTimer: null, jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
-      partial: [], includeIgnored: false, selectedFindings: [], distinctResult: null, reviewAlbum: "", windowsShortcuts: false, chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
+      partial: [], includeIgnored: false, selectedFindings: [], distinctResult: null, reviewAlbum: "", windowsShortcuts: false, chosenGroup:null, chosenDefault:"", choices: {}, combineProgress: "", bulkDialog:false, bulkResult:null,
       view: "groups", pairSource: "", preview: false, saved: false, busy: false, searched: false,
       error: "", timer: null, filter: null, revision: 0, disposed: false,
       types: [
@@ -237,20 +236,13 @@ export default {
   computed: {
     // searchAlgorithms lists the scans that can produce results in this classification.
     searchAlgorithms() {
-      return this.algorithms.filter(a => {
-        switch (this.kind) {
-          case "photo":
-            return ["image", "file", "text"].includes(a.Kind);
-          case "video":
-            return a.ID === "sha1" || a.Kind === "video" || ["chromaprint", "audfprint", "bark"].includes(a.ID);
-          case "audio":
-            return a.ID === "sha1" || a.Kind === "audio";
-          case "photo-in-video":
-            return a.Kind === "photo-in-video";
-          default:
-            return true;
-        }
-      });
+      return this.availabilityReady ? this.algorithms.filter(a => this.availableIds.includes(a.ID)) : [];
+    },
+    availabilityScope() {
+      return this.view === "pairs" ? "photos/" + this.pairSource : "groups/" + this.kind;
+    },
+    availabilityReady() {
+      return this.loadedScope === this.availabilityScope;
     },
     searchAlgorithmIds() {
       return new Set(this.searchAlgorithms.map(a => a.ID));
@@ -305,7 +297,7 @@ export default {
   watch: {
     // kind restores the previous search choices for this classification.
     kind(current, previous) {
-      this.selectionByKind[previous] = [...this.selected];
+      if (this.loadedScope === "groups/" + previous) this.selectionByKind[previous] = [...this.selected];
       const choices = this.selectionByKind[current] ?? {
         all: ["sha1", "pdq"],
         photo: ["sha1", "pdq"],
@@ -313,10 +305,21 @@ export default {
         audio: ["sha1", "chromaprint"],
         "photo-in-video": ["pdq-photo-in-video"],
       }[current] ?? [];
-      this.selected = choices.filter(id => this.searchAlgorithmIds.has(id));
+      this.selectionByKind[current] = choices;
+      this.restoreGroupSelection = true;
+      this.selected = [];
+    },
+    view(current, previous) {
+      if (previous === "groups") this.selectionByKind[this.kind] = [...this.selected];
+    },
+    availabilityScope() {
+      this.availabilityRequest?.abort();
+      clearTimeout(this.availabilityTimer);
+      this.availabilityTimer = setTimeout(() => this.loadAvailability(), 200);
     },
     // options discards the previous filter and any outstanding response.
     options() {
+      this.choices = {};
       this.revision++;
       this.page = 1; this.chosenGroup=null; this.bulkDialog=false; this.bulkResult=null;
       this.saved = false;
@@ -337,6 +340,8 @@ export default {
   },
   async mounted() {
     await this.status(true);
+    await this.loadAvailability();
+    await this.$nextTick();
     await this.refresh(false);
     if (!this.disposed) {
       this.timer = setInterval(() => this.status(false), 3000);
@@ -346,8 +351,47 @@ export default {
     this.disposed = true;
     this.revision++;
     clearInterval(this.timer);
+    clearTimeout(this.availabilityTimer);
+    this.availabilityRequest?.abort();
   },
   methods: {
+    async loadAvailability() {
+      const scope = this.availabilityScope;
+      this.availabilityRequest?.abort();
+      const request = new AbortController();
+      this.availabilityRequest = request;
+      this.nextAvailability = Date.now() + 60000;
+      const params = this.view === "pairs" ? { view: "photos", file: this.pairSource } : { view: "groups", kind: this.kind };
+      try {
+        const { data } = await api.get("similarity/algorithms", { params, signal: request.signal });
+        if (request.signal.aborted || this.disposed || scope !== this.availabilityScope) return;
+        const changedScope = this.loadedScope !== scope;
+        this.loadedScope = scope;
+        this.availableIds = data;
+        if (this.view === "groups") {
+          const choices = changedScope || this.restoreGroupSelection ? (this.selectionByKind[this.kind] ?? this.selected) : this.selected;
+          this.restoreGroupSelection = false;
+          const selected = choices.filter(id => data.includes(id));
+          if (choices.length && !selected.length && this.searchAlgorithms.length) selected.push(this.searchAlgorithms[0].ID);
+          if (JSON.stringify(selected) !== JSON.stringify(this.selected)) this.selected = selected;
+        }
+      } catch (err) {
+        if (!request.signal.aborted) { this.loadedScope = ""; this.nextAvailability = Date.now() + 5000; this.failure(err); }
+      } finally {
+        if (this.availabilityRequest === request) this.availabilityRequest = null;
+      }
+    },
+    async resizePage(n) {
+      if (![25,50,100].includes(n) || n === this.count) return;
+      this.count=n;
+      this.page=1; if (this.saved) await this.showSaved(true); else await this.refresh(this.preview, true);
+    },
+    choose(version, choice) {
+      if (choice) this.choices[version] = choice;
+      else delete this.choices[version];
+      if (choice?.Preferred) this.preferred[version] = choice.Preferred;
+      else delete this.preferred[version];
+    },
     checkGroup(group, checked) {
       this.selectedFindings = checked ? [...this.selectedFindings, group.Version] : this.selectedFindings.filter(version => version !== group.Version);
     },
@@ -410,13 +454,13 @@ export default {
       this.busy=true;
       this.error="";
       try {
-        const { data } = await api.post("similarity/stacks/all", { Filter:this.filter, Confirmations:this.filter.Quorum });
+        const data = await combineResults(this.filter,{...this.choices},false,(i,n)=>{this.combineProgress=i+" / "+n});
         await this.refresh(this.preview);
         this.bulkResult=data;
       } catch (err) {
         this.failure(err);
       } finally {
-        this.busy=false;
+        this.busy=false; this.combineProgress="";
       }
     },
     stackReason(group) {
@@ -509,8 +553,9 @@ export default {
             this.minimum[algorithm.ID] = setting?.Minimum ?? algorithm.Minimum;
             this.incremental[algorithm.ID] = setting?.Incremental ?? false;
           }
-        } else if (finished && this.searched && !this.saved) {
-          await this.refresh(this.preview, true);
+        } else {
+          if ((finished || Date.now() >= this.nextAvailability) && !this.availabilityRequest) await this.loadAvailability();
+          if (finished && this.view === "groups" && this.searched && !this.saved) await this.refresh(this.preview, true);
         }
       } catch (err) {
         this.failure(err);
@@ -574,7 +619,7 @@ export default {
     },
     // Both the search and the stack preview use the same minimum number of confirmations.
     async refresh(preview, keepPage = false) {
-      if (this.disposed || !this.selected.length || !this.algorithms.length) {
+      if (this.disposed || !this.availabilityReady || this.view !== "groups" || !this.selected.length || !this.algorithms.length) {
         return;
       }
       if (!keepPage) {

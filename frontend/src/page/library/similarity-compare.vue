@@ -10,8 +10,9 @@
       <v-card-text class="comparison-content">
         <v-alert v-if="error" type="warning" density="compact">{{ error }}</v-alert>
         <div v-if="entry" class="comparison-stage">
+          <img v-if="entry.item.Kind === 'photo'" class="comparison-placeholder" :src="photoUrl(entry.item, 'tile_224')" alt="" />
           <img v-if="entry.item.Kind === 'photo' || (entry.sample != null && !playingVideo)" :key="entry.key"
-            :src="still || undefined" :alt="entry.item.Name" />
+            fetchpriority="high" :src="still || undefined" :alt="entry.item.Name" />
           <div v-else-if="entry.item.Kind === 'video'" class="comparison-players">
             <div v-for="(item, i) in players" :key="item.FileUID">
               <v-select v-if="videos.length > 2" :model-value="item.FileUID" :items="videos" item-title="Name" item-value="FileUID"
@@ -70,10 +71,16 @@
         </div>
         <div class="review-controls">
           <p v-if="reviewPlan" class="text-body-2">{{ $gettext("Suggested action") }} · {{ actionName(reviewPlan.Default) }}. {{ reviewReason(reviewPlan.Reason) }}</p>
+          <div v-if="reviewPlan?.Text" class="text-body-2" role="status">
+            <strong>OCR · {{ textStatus(reviewPlan.Text.State) }}</strong>
+            <span v-if="reviewPlan.Text.Score != null"> · {{ reviewPlan.Text.Score }}%</span>
+            <div v-if="reviewPlan.Text.LeftText">{{ reviewPlan.Text.Left }} · {{ reviewPlan.Text.LeftText }}</div>
+            <div v-if="reviewPlan.Text.RightText">{{ reviewPlan.Text.Right }} · {{ reviewPlan.Text.RightText }}</div>
+          </div>
           <p v-if="reviewError" role="alert" class="text-body-2 text-error">{{ reviewError }}</p>
           <v-progress-linear v-if="reviewLoading || applying" indeterminate class="my-2" />
           <div v-if="reviewPlan" class="d-flex flex-wrap ga-2 mt-2">
-            <v-btn color="primary" variant="flat" :disabled="reviewLoading || applying" @click="applyReview('default')">
+            <v-btn color="primary" variant="flat" :disabled="reviewLoading || applying || reviewPlan.Default === 'review'" @click="applyReview('default')">
               {{ $gettext("Apply default") }} ({{ actionName(reviewPlan.Default) }})
             </v-btn>
             <v-btn :disabled="reviewLoading || applying || !reviewPlan.CanStack" @click="applyReview('stack')">{{ $gettext("Apply stacking") }}</v-btn>
@@ -92,6 +99,7 @@
 </template>
 <script>
 import api from "common/api";
+import reviewLabels from "./review-labels";
 import SimilarityOrganizer from "./similarity-organizer.vue";
 
 const frameKey = (file, sample) => file.FileUID + "/" + sample;
@@ -102,12 +110,13 @@ export default {
     items: { type: Array, required: true },
     filter: { type: Object, default: null },
     review: { type: Object, default: null },
+    initialReview: Function,
     previousFinding: Boolean,
     nextFinding: Boolean,
   },
   emits: ["reviewed", "navigate"],
   data() {
-    return { dialog: false, slides: [], jobs: [], index: 0, controller: null, cycling: false, timer: null,
+    return { dialog: false, slides: [], jobs: [], index: 0, controller: null, cycleId: 0, cycling: false, timer: null,
       still: "", times: {}, loading: false, loadingHits: false, error: "", epoch: 0, playingVideo: false,
       nodes: [], players: [], starts: [], elapsed: 0, duration: 0, videoRunning: false,
       partitioning: false, parts: [], partitionPlan: null,
@@ -136,28 +145,7 @@ export default {
     this.close();
   },
   methods: {
-    actionName(action) {
-      switch (action) {
-        case "sequence": return this.$gettext("Create a sequence");
-        case "stack": return this.$gettext("Stack");
-        default: return this.$gettext("Ignore");
-      }
-    },
-    reviewReason(reason) {
-      switch (reason) {
-        case "burst": return this.$gettext("Same camera, dimensions and capture settings within a short interval.");
-        case "no_perceptual_match": return this.$gettext("The selection has no confirmed perceptual match.");
-        case "same_hash": return this.$gettext("Some selected files have identical bytes.");
-        case "different_dimensions": return this.$gettext("The selected dimensions or orientations differ.");
-        case "different_profile": return this.$gettext("The selected formats or color profiles differ.");
-        case "missing_metadata": return this.$gettext("Capture metadata is incomplete.");
-        case "different_camera": return this.$gettext("The cameras or capture settings differ.");
-        case "different_time": return this.$gettext("The capture times are too far apart for a burst.");
-        case "sequence_unavailable": return this.$gettext("Sequence creation is unavailable for this selection.");
-        case "stack_conflict": return this.$gettext("Files belong to different stacks.");
-        default: return this.$gettext("Select at least two eligible files to stack or create a sequence.");
-      }
-    },
+    ...reviewLabels,
     async loadReview(selection) {
       this.reviewController?.abort();
       const controller = new AbortController();
@@ -165,7 +153,9 @@ export default {
       this.reviewLoading = true;
       this.reviewError = "";
       try {
-        const { data } = await api.post("similarity/review", { ...this.review, Selected: selection }, { signal: controller.signal });
+        const data = selection === undefined && this.initialReview ? await this.initialReview() :
+          (await api.post("similarity/review", { ...this.review, Selected: selection }, { signal: controller.signal, timeout: 0 })).data;
+        if (!data) throw new Error(this.$gettext("Review unavailable"));
         if (!controller.signal.aborted) {
           this.reviewPlan = data;
           this.selected = data.Selected;
@@ -252,15 +242,14 @@ export default {
       this.step(direction);
     },
     open() {
+      this.stopSequence();
       this.controller = new AbortController();
       this.dialog = true;
       this.partitioning = false;
       this.reviewPlan = null;
       this.selected = [];
       this.reviewError = "";
-      if (this.review) {
-        this.loadReview();
-      }
+
       this.error = "";
       this.times = {};
       this.jobs = [];
@@ -281,6 +270,8 @@ export default {
         .map(item => ({ item, key: item.FileUID || item.UID, global: item.Kind === "video", proofs: [] }));
       this.index = 0;
       this.present();
+      if (this.slides.length) this.toggleSequence();
+      if (this.review) this.$nextTick(() => { if (this.dialog) this.loadReview(); });
       if (this.jobs.length) {
         this.loadHits();
       }
@@ -329,6 +320,7 @@ export default {
         }
         if (wasEmpty && this.slides.length) {
           await this.present();
+          if (this.dialog && !this.cycling) this.toggleSequence();
         }
       } catch (err) {
         if (!signal.aborted) {
@@ -356,6 +348,7 @@ export default {
         URL.revokeObjectURL(this.still);
       } this.still = "";
     },
+    photoUrl(item,size) { return this.$config.contentUri + "/t/" + item.Hash + "/" + this.$config.previewToken + "/" + size; },
     async present() {
       this.pauseVideos();
       const epoch = ++this.epoch;
@@ -368,7 +361,9 @@ export default {
         return;
       }
       if (slide.item.Kind === "photo") {
-        this.still = this.$config.contentUri + "/t/" + slide.item.Hash + "/" + this.$config.previewToken + "/fit_1280";
+        this.still = this.photoUrl(slide.item,"fit_1280");
+        const next = this.slides[(this.index+1)%this.slides.length];
+        if (next !== slide && next?.item.Kind === "photo") { const preload = new Image(); preload.src = this.photoUrl(next.item,"fit_1280"); }
         return;
       }
       if (slide.item.Kind === "audio") {
@@ -418,7 +413,7 @@ export default {
       }
     },
     stopSequence() {
-      this.cycling = false; clearTimeout(this.timer);
+      this.cycleId++; this.cycling = false; clearTimeout(this.timer);
     },
     toggleSequence() {
       if (this.cycling) {
@@ -525,6 +520,8 @@ export default {
 .review-selection { display: flex; flex-wrap: wrap; gap: 4px 16px; max-height: 6.5rem; overflow: auto; }
 .review-choice { display: inline-flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 .review-file { text-align: start; text-decoration: underline; overflow-wrap: anywhere; }
+.comparison-stage > img { grid-area: 1 / 1; }
+.comparison-placeholder { pointer-events: none; }
 .comparison-stage img, .comparison-stage video { display: block; width: 100%; height: 100%; object-fit: contain; min-height: 0; }
 .comparison-players { display: flex; width: 100%; height: 100%; gap: 8px; color: white; }
 .comparison-players > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }

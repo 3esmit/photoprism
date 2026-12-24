@@ -27,6 +27,9 @@ func StackPhotoPair(ctx context.Context, conf *config.Config, s *entity.Session,
 		if r.Preferred != "" && r.Preferred != p.Left.UID && r.Preferred != p.Right.UID {
 			return errors.New("invalid preferred photo")
 		}
+		if reviewImageText(ctx, []Item{p.Left, p.Right}, false).needsReview() {
+			return errTextReview
+		}
 		return saveReviewedStack(tx, s, []Item{p.Left, p.Right}, r.Preferred, centers)
 	})
 }

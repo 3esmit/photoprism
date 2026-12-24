@@ -43,6 +43,23 @@ func TestPhotoPairReviewLifecycle(t *testing.T) {
 			require.NoError(t, db.Create(&entity.SimilarityPrint{Algorithm: id, FileUID: file.FileUID, Revision: stored, Data: data}).Error)
 		}
 	}
+	for source, want := range map[string][]string{"": {"ahash", "dhash"}, "f000000000000005": {"ahash"}, "f000000000000006": {"ahash"}, "f000000000000007": {"ahash"}, "absent": {}} {
+		got, err := PhotoAlgorithms(ctx, conf, nil, source)
+		require.NoError(t, err)
+		require.ElementsMatch(t, want, got)
+	}
+	found, err := GroupAlgorithms(db, nil, "photo")
+	require.NoError(t, err)
+	require.Empty(t, found)
+	require.NoError(t, db.Create(&entity.SimilarityScan{Algorithm: "dhash", Generation: "published"}).Error)
+	match := entity.SimilarityMatch{Algorithm: "dhash", Generation: "published", LeftUID: "f000000000000001", RightUID: "f000000000000002", LeftHash: fmt.Sprintf("%040x", 1), RightHash: fmt.Sprintf("%040x", 2), Score: 99}
+	require.NoError(t, db.Create(&match).Error)
+	found, err = GroupAlgorithms(db, nil, "photo")
+	require.NoError(t, err)
+	require.Equal(t, []string{"dhash"}, found)
+	found, err = GroupAlgorithms(db, nil, "video")
+	require.NoError(t, err)
+	require.Empty(t, found)
 	q := PhotoPairQuery{Algorithms: []string{"dhash", "ahash"}, Minimum: map[string]float64{"dhash": 100, "ahash": 100}, Quorum: 2, Count: 1, Stack: "unstacked"}
 	page, err := SearchPhotoPairs(ctx, conf, nil, q)
 	require.NoError(t, err)
@@ -63,6 +80,12 @@ func TestPhotoPairReviewLifecycle(t *testing.T) {
 	req := PhotoStackRequest{Filter: q, Left: p.Left.FileUID, Right: p.Right.FileUID, LeftHash: p.Left.Hash, RightHash: p.Right.Hash, Preferred: p.Right.UID, Version: p.Version}
 	guest := &entity.Session{}
 	guest.SetUser(entity.UserFixtures.Pointer("guest"))
+	found, err = PhotoAlgorithms(ctx, conf, guest, "")
+	require.NoError(t, err)
+	require.Empty(t, found)
+	found, err = GroupAlgorithms(db, guest, "photo")
+	require.NoError(t, err)
+	require.Empty(t, found)
 	require.Error(t, StackPhotoPair(ctx, conf, guest, req))
 	guestPage, err := SearchPhotoPairs(ctx, conf, guest, q)
 	require.NoError(t, err)

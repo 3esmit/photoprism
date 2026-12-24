@@ -471,6 +471,7 @@ func applyReviewed(db *gorm.DB, s *entity.Session, f Filter, versions []string, 
 			if g.NativeStack {
 				return errors.New("files already share a library item")
 			}
+			items := []Item{g.Center}
 			members := []string{g.Center.UID}
 			for _, m := range g.Members {
 				if !m.Copy {
@@ -485,6 +486,7 @@ func applyReviewed(db *gorm.DB, s *entity.Session, f Filter, versions []string, 
 							return errors.New("photo-in-video results are for review only")
 						}
 					}
+					items = append(items, m.Item)
 					members = append(members, m.UID)
 				}
 			}
@@ -500,6 +502,9 @@ func applyReviewed(db *gorm.DB, s *entity.Session, f Filter, versions []string, 
 			}
 			if !slices.Contains(members, center) {
 				return errors.New("the selected default does not belong to the preview")
+			}
+			if reviewImageText(tx.Statement.Context, items, false).needsReview() {
+				return errTextReview
 			}
 			if err := saveStack(tx, members, center); err != nil {
 				return err

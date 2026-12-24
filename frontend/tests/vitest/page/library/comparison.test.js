@@ -8,11 +8,17 @@ import api from "common/api";
 describe("Similarity review", () => {
   it("uses the applied search quorum for bulk stacking", async () => {
     const filter={Minimum:{sha1:100,pdq:90},Maximum:{sha1:100,pdq:99},Offset:25,Count:25,Quorum:2};
-    const post=vi.spyOn(api,"post").mockResolvedValueOnce({data:{Groups:40,Added:80,Skipped:0}});
-    const vm={busy:false,filter,quorum:1,preview:false,refresh:vi.fn(),failure:vi.fn()};
+    const post=vi.spyOn(api,"post")
+      .mockResolvedValueOnce({data:{Groups:[{Version:"first"}],Total:2}})
+      .mockResolvedValueOnce({data:{Groups:[{Version:"second"}],Total:2}})
+      .mockResolvedValueOnce({data:{Applied:1,Sequences:1,Skipped:1}});
+    const choices = {first:{Action:"skip"},other:{Action:"skip"}};
+    const vm={busy:false, filter, choices, preview:false, refresh:vi.fn(), failure:vi.fn()};
     await Groups.methods.stackAll.call(vm);
-    expect(post).toHaveBeenCalledWith("similarity/stacks/all",{Filter:filter,Confirmations:2});
-    expect(vm.bulkResult.Groups).toBe(40);
+    expect(post.mock.calls[0][1]).toMatchObject({Quorum:2, Offset:0});
+    expect(post.mock.calls[1][1]).toMatchObject({Quorum:2, Offset:1});
+    expect(post.mock.calls[2][1]).toEqual({Filter:filter, Confirmations:2, Versions:["first","second"], Action:"combine", Choices:{first:choices.first}});
+    expect(vm.bulkResult.Sequences).toBe(1);
     post.mockRestore();
   });
   it("keeps SHA-1 fixed at 100 percent", () => {

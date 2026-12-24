@@ -112,6 +112,9 @@ func StackPair(ctx context.Context, conf *config.Config, s *entity.Session, r Pa
 		if visible != 1 {
 			return errors.New("stack unavailable")
 		}
+		if reviewImageText(ctx, []Item{p.Left, p.Right}, false).needsReview() {
+			return errTextReview
+		}
 		return saveStack(tx, []string{p.Left.UID, p.Right.UID}, center)
 	})
 }
