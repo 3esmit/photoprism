@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"math"
 	"os"
 	"os/exec"
@@ -18,13 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
 	"github.com/photoprism/photoprism/internal/config"
 	"github.com/photoprism/photoprism/internal/entity"
-	"github.com/photoprism/photoprism/internal/photoprism"
 	"github.com/photoprism/photoprism/pkg/fs"
 	"github.com/photoprism/photoprism/pkg/rnd"
 )
@@ -367,10 +364,6 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	manifest := sha256.New()
 	fmt.Fprintln(manifest, "media-scope-v1", a.Kind)
 	originals := conf.OriginalsPath()
-	var photoInputs *photoInputCache
-	if a.Kind == "image" || a.Kind == "photo-in-video" {
-		photoInputs = preparePhotoInputs(conf, version)
-	}
 	extractor := a.extractor()
 	textScan := a.Kind == "text" || extractor == "minhash" || extractor == "simhash" || extractor == "phash-text"
 	var textRuntime string
@@ -386,47 +379,19 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 	}
 	prepare := func(sources []source) ([]input, error) {
 		inputs := make([]input, len(sources))
-		group, prepareCtx := errgroup.WithContext(ctx)
-		// Overlap filesystem lookups without flooding the originals mount.
-		group.SetLimit(4)
 		for i, s := range sources {
-			group.Go(func() error {
-				if err := prepareCtx.Err(); err != nil {
-					return err
-				}
-				filename, err := fs.SafeJoin(originals, s.FileName)
-				if err != nil {
-					return err
-				}
-				in := input{UID: s.FileUID, Path: filename, Visual: filename, Kind: kindOf(s.MediaType), Caption: s.PhotoCaption}
-				checked := time.Now()
-				validOriginal := false
-				if in.Kind == "photo" && (a.Kind == "image" || a.Kind == "photo-in-video" || textScan) {
-					if mf, e := photoprism.NewMediaFile(filename); e == nil {
-						validOriginal = true
-						if preview, e := mf.PreviewImage(); e == nil {
-							in.Visual = preview.FileName()
-						}
-					}
-				}
-				key := version + s.FileHash
-				if textScan {
-					key += s.PhotoCaption + textRuntime
-				}
-				in.Revision = inputRevision(key, filename, in.Visual)
-				if photoInputs != nil && validOriginal && fs.FileType(s.FileName) != fs.ImageJpeg {
-					// A selected preview that vanished before stat fell back to the
-					// content-only revision; verify that input on a subsequent lookup.
-					if in.Visual == filename || in.Revision != inputRevision(key, "", "") {
-						photoInputs.remember(photoInputKey{s.FileName, s.FileHash}, photoInputCheck{in.Revision, checked})
-					}
-				}
-				inputs[i] = in
-				return nil
-			})
-		}
-		if err := group.Wait(); err != nil {
-			return nil, err
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			filename, err := fs.SafeJoin(originals, s.FileName)
+			if err != nil {
+				return nil, err
+			}
+			key := version + s.FileHash
+			if textScan {
+				key += s.PhotoCaption + textRuntime
+			}
+			inputs[i] = input{UID: s.FileUID, Path: filename, Visual: filename, Kind: kindOf(s.MediaType), Caption: s.PhotoCaption, Revision: inputRevision(key, "", "")}
 		}
 		// Keep the manifest stable regardless of workers' completion order.
 		for i, in := range inputs {
@@ -493,6 +458,8 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 		return fmt.Errorf("extractor: %s", r.Error)
 	}
 	revisions := make(map[string]string, len(sources))
+	compact := a.ID == "colorhash" && compactColorsEnabled(db)
+	var colors []colorRecord
 	for start := 0; start < len(sources); start += 128 {
 		end := min(len(sources), start+128)
 		var batch []input
@@ -531,6 +498,20 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 				jobs.Unlock()
 			} else {
 				revisions[in.UID] = in.Revision
+				if compact {
+					data := r.Data
+					if len(in.Data) != 0 {
+						data = in.Data
+					}
+					if code, ok := colorCode(data); ok {
+						colors = append(colors, colorRecord{FileID: uint64(len(colors) + 1), FileUID: in.UID, FileHash: hashByUID[in.UID], Code: code})
+					} else {
+						jobs.Lock()
+						t.Failed++
+						t.Error = "invalid colorhash signature"
+						jobs.Unlock()
+					}
+				}
 			}
 			if r.Error == "" && in.Data == nil {
 				p := entity.SimilarityPrint{Algorithm: extractor, FileUID: in.UID, Revision: in.Revision, Data: r.Data}
@@ -548,6 +529,20 @@ func scan(ctx context.Context, conf *config.Config, a Algorithm, minimum float64
 			t.Processed++
 			jobs.Unlock()
 		}
+	}
+	if compact {
+		// EOF stops extraction without expanding the signature graph into pairs.
+		if err = stdin.Close(); err != nil {
+			return err
+		}
+		if err = cmd.Wait(); err != nil {
+			return err
+		}
+		setting.Generation = rnd.GenerateUID('s')
+		if t.Failed == 0 {
+			setting.Manifest = hex.EncodeToString(manifest.Sum(nil))
+		}
+		return publishColors(db, old.Generation, setting, colors)
 	}
 	var known []string
 	unchanged := old.Manifest != "" && old.Manifest == hex.EncodeToString(manifest.Sum(nil)) && t.Failed == 0

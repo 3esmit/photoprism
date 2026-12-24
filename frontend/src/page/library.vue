@@ -10,7 +10,7 @@
     </v-tabs>
 
     <v-tabs-window v-model="active">
-      <v-tabs-window-item v-for="t in tabs" :key="t.name">
+      <v-tabs-window-item v-for="t in tabs" :key="t.name" :transition="tabTransition" :reverse-transition="tabTransition">
         <component :is="t.component"></component>
       </v-tabs-window-item>
     </v-tabs-window>
@@ -125,6 +125,12 @@ export default {
       active: active,
       rtl: this.$isRtl,
     };
+  },
+  computed: {
+    // tabTransition avoids sliding the result list across the screen on entry.
+    tabTransition() {
+      return this.tabs[this.active]?.name === "library_similarity" ? false : undefined;
+    },
   },
   watch: {
     $route() {

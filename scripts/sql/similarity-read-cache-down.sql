@@ -1,0 +1,26 @@
+-- Disable PHOTOPRISM_SIMILARITY_READ_CACHE and stop the service first.
+DROP TRIGGER IF EXISTS pp_cache_files_insert;
+DROP TRIGGER IF EXISTS pp_cache_files_update;
+DROP TRIGGER IF EXISTS pp_cache_files_delete;
+DROP TRIGGER IF EXISTS pp_cache_photos_insert;
+DROP TRIGGER IF EXISTS pp_cache_photos_update;
+DROP TRIGGER IF EXISTS pp_cache_photos_delete;
+DROP TRIGGER IF EXISTS pp_cache_duplicates_insert;
+DROP TRIGGER IF EXISTS pp_cache_duplicates_update;
+DROP TRIGGER IF EXISTS pp_cache_duplicates_delete;
+DROP TRIGGER IF EXISTS pp_cache_similarity_scans_insert;
+DROP TRIGGER IF EXISTS pp_cache_similarity_scans_update;
+DROP TRIGGER IF EXISTS pp_cache_similarity_scans_delete;
+DROP TRIGGER IF EXISTS pp_cache_similarity_review_decisions_insert;
+DROP TRIGGER IF EXISTS pp_cache_similarity_review_decisions_update;
+DROP TRIGGER IF EXISTS pp_cache_similarity_review_decisions_delete;
+DROP TRIGGER IF EXISTS pp_cache_similarity_distinct_pairs_insert;
+DROP TRIGGER IF EXISTS pp_cache_similarity_distinct_pairs_update;
+DROP TRIGGER IF EXISTS pp_cache_similarity_distinct_pairs_delete;
+DROP TRIGGER IF EXISTS pp_cache_similarity_stack_members_insert;
+DROP TRIGGER IF EXISTS pp_cache_similarity_stack_members_update;
+DROP TRIGGER IF EXISTS pp_cache_similarity_stack_members_delete;
+DROP TRIGGER IF EXISTS pp_cache_similarity_prints_insert;
+DROP TRIGGER IF EXISTS pp_cache_similarity_prints_update;
+DROP TRIGGER IF EXISTS pp_cache_similarity_prints_delete;
+DROP TABLE IF EXISTS similarity_read_revisions;

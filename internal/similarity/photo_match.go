@@ -35,6 +35,7 @@ type photoMatchCatalog struct {
 	filter         Filter
 	algorithms     []string
 	index          map[string]*photoBlockIndex
+	shared         *photoCatalogEntry
 	worker         photoSpecialWorker
 }
 
@@ -174,6 +175,7 @@ func (c *photoMatchCatalog) hit(p photoCandidate, evidence []Evidence) PhotoMatc
 		StackConflict: !stacked && c.centers[a.UID] != "" && c.centers[b.UID] != ""}
 }
 
+// page returns confirmed physical witnesses in stable logical photo order.
 func (c *photoMatchCatalog) page(ctx context.Context, source string, after photoMatchPosition, count int) ([]PhotoMatchPair, photoMatchPosition, bool, error) {
 	if count < 1 {
 		return nil, after, false, errors.New("invalid page size")
@@ -188,13 +190,17 @@ func (c *photoMatchCatalog) page(ctx context.Context, source string, after photo
 		start, end = c.owners[src], c.owners[src]+1
 	}
 	// Building an index for a single anchor costs more than one linear pass.
-	if !after.Native && src < 0 && c.index == nil {
+	if !after.Native && c.index == nil && (src < 0 || c.shared != nil) {
 		c.index = make(map[string]*photoBlockIndex)
 		for _, id := range c.algorithms {
 			if err := ctx.Err(); err != nil {
 				return nil, after, false, err
 			}
-			c.index[id] = newPhotoBlockIndex(ctx, c.files, c.owners, id, c.filter.Minimum[id])
+			if c.shared != nil {
+				c.index[id] = c.shared.blockIndex(ctx, id, c.filter.Minimum[id], src < 0)
+			} else {
+				c.index[id] = newPhotoBlockIndex(ctx, c.files, c.owners, id, c.filter.Minimum[id])
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -253,6 +259,10 @@ func (c *photoMatchCatalog) page(ctx context.Context, source string, after photo
 		return false, nil
 	}
 	push := func(p photoCandidate) (bool, error) {
+		// Shared postings include files awaiting validation in this request.
+		if len(c.files[p.a].Prints) < c.filter.Quorum || len(c.files[p.b].Prints) < c.filter.Quorum {
+			return false, nil
+		}
 		a, b := c.files[p.a].Item, c.files[p.b].Item
 		if c.excluded[findingPairKey(a, b)] || c.distinct.separates(a, b) {
 			return false, nil

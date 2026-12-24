@@ -66,32 +66,38 @@
         <span>{{ history.length + 1 }}</span>
         <v-btn :disabled="!result.Next || busy" @click="search(result.Next, 'next')">{{ $gettext("Next") }}</v-btn>
       </div>
-      <v-card v-for="(pair, index) in result.Pairs" :key="comparisonKey(pair)" class="similarity-result-card my-3 pa-3" variant="outlined">
+      <deferred-result v-for="(pair, index) in result.Pairs" :key="comparisonKey(pair)" :ref="'result-' + comparisonKey(pair)"
+        v-slot="{ interactive }" v-memo="[pair, applied, busy, saving, canUpdate, $config.previewToken, $config.downloadToken, selectedFindings.includes(pair.Version), choices[pair.Version]]"
+        :eager="index < 2" class="pa-3">
         <div class="d-flex align-center ga-3 mb-2">
           <input v-if="canUpdate" type="checkbox" :checked="selectedFindings.includes(pair.Version)"
             :aria-label="$gettext('Select result') + ' · ' + pair.Left.Name + ' / ' + pair.Right.Name" @change="checkPair(pair, $event.target.checked)" />
-        <similarity-compare :initial-review="() => $refs['suggestion-'+pair.Version]?.[0]?.load()" :ref="comparisonKey(pair)" :items="[pair.Left,pair.Right]" :review="reviewPair(pair)"
-          :previous-finding="index > 0 || history.length > 0" :next-finding="index + 1 < result.Pairs.length || !!result.Next"
-          @navigate="moveComparison(index, $event)" @reviewed="finishComparison(pair, index, $event)" />
+          <similarity-compare v-if="interactive" :ref="comparisonKey(pair)" :initial-review="() => $refs['suggestion-'+pair.Version]?.[0]?.load()" :items="[pair.Left,pair.Right]" :review="reviewPair(pair)"
+            :previous-finding="index > 0 || history.length > 0" :next-finding="index + 1 < result.Pairs.length || !!result.Next"
+            @navigate="moveComparison(index, $event)" @reviewed="finishComparison(pair, index, $event)" />
         </div>
-        <review-suggestion :ref="'suggestion-'+pair.Version" :items="[pair.Left,pair.Right]" :choice="choices[pair.Version]" @choose="choose(pair.Version,$event)" v-if="reviewPair(pair)" :review="reviewPair(pair)" />
+        <review-suggestion v-if="interactive && canUpdate" :ref="'suggestion-'+pair.Version" :items="[pair.Left,pair.Right]"
+          :choice="choices[pair.Version]" :review="reviewPair(pair)" @choose="choose(pair.Version,$event)" />
         <strong>{{ $gettext("Confirmations") }} {{ pair.Votes.length }} / {{ selected.length }} · {{ $gettext("Mean Similarity") }} {{ formatScore(pair.Score) }}%</strong>
         <div v-for="vote in pair.Votes" :key="vote.Algorithm" class="text-body-2">
           {{ vote.Algorithm }} · {{ formatScore(vote.Score) }}% · {{ $gettext("Raw Score") }} {{ vote.Native }}
           <span v-if="vote.Detail"> · {{ vote.Detail }}</span>
         </div>
-        <v-list>
-          <v-list-item v-for="item in [pair.Left, pair.Right]" :key="item.FileUID">
-            <template #prepend><img loading="lazy" class="me-3" width="80" height="64" style="object-fit:contain" :src="$config.contentUri + '/t/' + item.Hash + '/' + $config.previewToken + '/tile_224'" :alt="item.Name" /></template>
-            <a :href="$config.apiUri + '/dl/' + item.Hash + '?t=' + encodeURIComponent($config.downloadToken)" target="_blank" rel="noopener" class="text-wrap">{{ item.Name }}</a>
-            <div>{{ formatSize(item.Size) }} KB · {{ item.Width }} × {{ item.Height }}<span v-if="!reviewPair(pair)"> · SHA-1 {{ item.Hash }}</span></div>
-            <v-btn v-if="fileUID !== item.FileUID" :disabled="saving" size="small" variant="text" @click="neighbors(item.FileUID)">{{ $gettext("Find matches for this file") }}</v-btn>
-          </v-list-item>
-        </v-list>
-        <v-btn v-if="!pair.Stacked && canUpdate" :disabled="busy || pair.StackConflict" @click="selectPair(pair)">{{ $gettext("Stack selected files") }}</v-btn>
+        <ul class="similarity-files">
+          <li v-for="item in [pair.Left, pair.Right]" :key="item.FileUID">
+            <img :loading="index === 0 ? 'eager' : 'lazy'" decoding="async" class="me-3" width="80" height="64"
+              :src="$config.contentUri + '/t/' + item.Hash + '/' + $config.previewToken + '/tile_224'" :alt="item.Name" />
+            <div>
+              <a :href="$config.apiUri + '/dl/' + item.Hash + '?t=' + encodeURIComponent($config.downloadToken)" target="_blank" rel="noopener" class="text-wrap">{{ item.Name }}</a>
+              <div>{{ formatSize(item.Size) }} KB · {{ item.Width }} × {{ item.Height }}<span v-if="!canUpdate"> · SHA-1 {{ item.Hash }}</span></div>
+              <v-btn v-if="interactive && fileUID !== item.FileUID" :disabled="saving" size="small" variant="text" @click="neighbors(item.FileUID)">{{ $gettext("Find matches for this file") }}</v-btn>
+            </div>
+          </li>
+        </ul>
+        <v-btn v-if="interactive && !pair.Stacked && canUpdate" :disabled="busy || pair.StackConflict" @click="selectPair(pair)">{{ $gettext("Stack selected files") }}</v-btn>
         <span v-if="pair.Stacked">{{ $gettext("Already stacked") }}</span>
         <span v-if="pair.StackConflict">{{ $gettext("Files belong to different stacks.") }}</span>
-      </v-card>
+      </deferred-result>
     </template>
     <v-dialog ref="dialog" :model-value="bulkDialog || !!chosen" max-width="600" @update:model-value="closeDialog"
       @after-enter="afterEnter" @after-leave="afterLeave">
@@ -116,6 +122,8 @@
   </v-container>
 </template>
 <script>
+import { markRaw } from "vue";
+import DeferredResult from "./deferred-result.vue";
 import ScoreRange from "./score-range.vue";
 import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
@@ -138,7 +146,7 @@ function requestID() {
 
 export default {
   name: "PhotoPairs",
-  components: { ReviewSuggestion, SimilarityBatch, ScoreRange, StackFilter, SimilarityCompare },
+  components: { DeferredResult, ReviewSuggestion, SimilarityBatch, ScoreRange, StackFilter, SimilarityCompare },
   emits: ["source-change"],
   props: {
     ready: { type: Boolean, required: true },
@@ -153,6 +161,14 @@ export default {
     };
   },
   computed: {
+    // formatters shares locale-aware number formatters across all rows in the page.
+    formatters() {
+      const locale = document.documentElement.lang.replace(/_/g, "-") || undefined;
+      return {
+        score: new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }),
+        size: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }),
+      };
+    },
     photoAlgorithms() {
       return this.algorithms.filter(a => a.Kind === "image");
     },
@@ -239,10 +255,15 @@ export default {
         LeftHash: pair.Left.Hash, RightHash: pair.Right.Hash,
       } };
     },
+    // showComparison reveals the controls before opening a pair outside the viewport.
     async showComparison(index) {
       await this.$nextTick();
       const item = this.result?.Pairs[index];
-      if (item) {
+      if (!item) {
+        return;
+      }
+      await this.$refs["result-" + this.comparisonKey(item)]?.[0]?.reveal();
+      if (this.result?.Pairs[index] === item) {
         this.$refs[this.comparisonKey(item)]?.[0]?.open();
       }
     },
@@ -289,10 +310,10 @@ export default {
       this.$view.leave(this);
     },
     formatScore(n) {
-      return new Intl.NumberFormat(document.documentElement.lang.replace(/_/g, "-") || undefined, { maximumFractionDigits: 4 }).format(n);
+      return this.formatters.score.format(n);
     },
     formatSize(n) {
-      return new Intl.NumberFormat(document.documentElement.lang.replace(/_/g, "-") || undefined, { maximumFractionDigits: 1 }).format(n / 1024);
+      return this.formatters.size.format(n / 1024);
     },
     range(id) {
       return this.ranges[id] || [this.photoAlgorithms.find(a => a.ID === id)?.Minimum ?? 90, 100];
@@ -368,10 +389,10 @@ export default {
       this.cursor = "";
       this.error = "";
     },
-    async neighbors(uid) {
+    // neighbors lets syncOptions search once the new source's available algorithms arrive.
+    neighbors(uid) {
+      this.initialSearch = true;
       this.fileUID = uid;
-      await this.$nextTick();
-      await this.search("");
     },
     previous() {
       return this.search(this.history[this.history.length - 1], "previous");
@@ -420,7 +441,7 @@ export default {
         }
         this.cursor = cursor;
         this.applied = filter;
-        this.result = data;
+        this.result = markRaw(data);
         this.selectedFindings = [];
       } catch (err) {
         if (!request.signal.aborted) {

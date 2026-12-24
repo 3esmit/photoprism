@@ -2,9 +2,9 @@ package similarity
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -102,6 +102,16 @@ type Result struct {
 }
 type pair struct{ left, right string }
 
+func groupItemKey(i Item) string {
+	if i.LibraryUID != "" {
+		return "native/" + i.FileUID
+	}
+	if i.FileUID != "" {
+		return i.FileUID
+	}
+	return i.UID
+}
+
 // Groups ranks direct evidence after applying visibility and current content hashes.
 func Groups(db *gorm.DB, session *entity.Session, filter Filter) (Result, error) {
 	return groups(db, session, filter, false)
@@ -119,30 +129,10 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 	}
 	var reviewer frameReviewer
 	defer reviewer.close()
-	var rows []struct {
-		FileUID, PhotoUID, FileName, FileHash, MediaType string
-		FileSize                                         int64
-		FileWidth, FileHeight                            int
-	}
-	q := sourceQuery(db)
-	if session != nil {
-		q = search.ScopeVisiblePhotos(q, session)
-	}
-	if err := q.Select("files.file_uid,files.photo_uid,files.file_name,files.file_hash,files.media_type,files.file_size,files.file_width,files.file_height").Order("CASE WHEN files.media_type = photos.photo_type THEN 0 ELSE 1 END,files.file_primary DESC,files.id").Scan(&rows).Error; err != nil {
+	_, exact := filter.Minimum["sha1"]
+	gs, err := groupInputs(db, session, exact)
+	if err != nil {
 		return result, err
-	}
-	items := map[string]Item{}
-	byFile := map[string]Item{}
-	byHash := map[string]Item{}
-	for _, r := range rows {
-		i := Item{UID: r.PhotoUID, FileUID: r.FileUID, Name: r.FileName, Kind: kindOf(r.MediaType), Hash: r.FileHash, Size: r.FileSize, Width: r.FileWidth, Height: r.FileHeight}
-		byFile[i.FileUID] = i
-		if _, ok := byHash[i.Hash]; !ok {
-			byHash[i.Hash] = i
-		}
-		if _, ok := items[i.UID]; !ok {
-			items[i.UID] = i
-		}
 	}
 	excluded, err := reviewDecisions(db, session, filter.IncludeIgnored)
 	if err != nil {
@@ -152,7 +142,9 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 	if err != nil {
 		return result, err
 	}
-	votes := map[pair]map[string]Evidence{}
+	// Key votes by the files that were actually compared. Logical photo IDs
+	// remain on each Item for permission checks and stack mutations.
+	var graph sparseRank
 	add := func(a, b Item, e Evidence) {
 		if excluded[findingPairKey(a, b)] || distinct.separates(a, b) || !acceptStack(filter.Stack, sameStack(a, b, centers)) || e.Score > filter.upper(e.Algorithm) {
 			return
@@ -163,54 +155,36 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 			}
 			a.LibraryUID, b.LibraryUID = a.UID, b.UID
 			a.UID, b.UID = a.FileUID, b.FileUID
-			items[a.UID], items[b.UID] = a, b
+
 		}
-		p := pair{a.UID, b.UID}
-		if p.left > p.right {
-			p.left, p.right = p.right, p.left
-		}
-		if votes[p] == nil {
-			votes[p] = map[string]Evidence{}
-		}
-		old, exists := votes[p][e.Algorithm]
-		if e.Algorithm == "vpdq" || strings.HasSuffix(e.Algorithm, "-photo-in-video") {
-			witnesses := append(old.Files, [2]string{e.LeftFile, e.RightFile})
-			if exists && old.Score >= e.Score {
-				e = old
-			}
-			e.Files = witnesses
-			votes[p][e.Algorithm] = e
-		} else if !exists || e.Score > old.Score {
-			votes[p][e.Algorithm] = e
-		}
+		graph.add(a, b, e)
 	}
-	if _, ok := filter.Minimum["sha1"]; ok {
-		seen := map[string][]Item{}
-		if filter.upper("sha1") == 100 {
-			for _, r := range rows {
-				if r.FileHash != "" {
-					item := byFile[r.FileUID]
-					for _, other := range seen[r.FileHash] {
-						add(other, item, Evidence{Algorithm: "sha1", Score: 100, Detail: "identical bytes"})
-					}
-					seen[r.FileHash] = append(seen[r.FileHash], item)
-				}
+	if exact && filter.upper("sha1") == 100 {
+		seen := make(map[string][]int)
+		for i, item := range gs.entries {
+			if item.Hash == "" {
+				continue
 			}
+			for _, other := range seen[item.Hash] {
+				add(gs.entries[other], item, Evidence{Algorithm: "sha1", Score: 100, Detail: "identical bytes"})
+			}
+			seen[item.Hash] = append(seen[item.Hash], i)
 		}
-	}
-	if _, ok := filter.Minimum["sha1"]; ok && search.PhotoSessionSeesEverything(session) {
-		var copies []entity.Duplicate
-		if err := db.Where("file_root = ?", entity.RootOriginals).Find(&copies).Error; err != nil {
-			return result, err
-		}
-		for _, d := range copies {
-			if owner, ok := byHash[d.FileHash]; ok && owner.Name != d.FileName {
+		for _, d := range gs.copies {
+			idx, ok := gs.byHash[d.FileHash]
+			if !ok {
+				continue
+			}
+			owner := gs.entries[idx]
+			if owner.Name != d.FileName {
 				copy := Item{UID: fmt.Sprintf("copy-%x", sha256.Sum256([]byte(d.FileRoot+"/"+d.FileName))), Name: d.FileName, Kind: owner.Kind, Hash: d.FileHash, Size: owner.Size, Width: owner.Width, Height: owner.Height, Copy: true}
-				items[copy.UID] = copy
+
 				add(owner, copy, Evidence{Algorithm: "sha1", Score: 100, Detail: "identical bytes"})
 			}
 		}
 	}
+	var colors []colorItem
+	var colorMinimum float64
 	for id, min := range filter.Minimum {
 		if id == "sha1" {
 			continue
@@ -229,38 +203,114 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 			continue
 		}
 		algorithm, _ := Find(id)
-		var matches []entity.SimilarityMatch
-		if err := db.Where("generation = ? AND score >= ?", scan.Generation, min).Order("left_uid, right_uid").Find(&matches).Error; err != nil {
-			return result, err
+		if id == "colorhash" && compactColorsEnabled(db) {
+			index, e := gs.colorIndex(db, scan)
+			if e != nil {
+				return result, e
+			}
+			colors, graph.nearby = index.files, index.neighbors
+			colorMinimum = max(min, scan.Minimum)
+			continue
 		}
-		for _, m := range matches {
-			a, ok := byFile[m.LeftUID]
-			b, bok := byFile[m.RightUID]
-			if ok && bok && a.Hash == m.LeftHash && b.Hash == m.RightHash && algorithm.accepts(a.Kind, b.Kind) {
-				if !acceptStack(filter.Stack, sameStack(a, b, centers)) {
-					continue
-				}
-				evidence := Evidence{Algorithm: id, Score: m.Score, Native: m.Native, Detail: m.Detail, LeftFile: m.LeftUID, RightFile: m.RightUID}
-				if m.Score > filter.upper(id) && algorithm.Kind == "photo-in-video" {
-					hits, err := reviewer.review(db, algorithm, m, min, filter.upper(id), 0, 0)
-					if err != nil {
-						return result, err
+		upper := filter.upper(id)
+		discardedOriginal := false
+		if gs.shared && algorithm.Kind == "image" && id != "colorhash" {
+			edges, e := gs.edgesFor(db, scan)
+			if e == nil {
+				for i, m := range edges.edges {
+					if i%4096 == 0 && db.Statement.Context.Err() != nil {
+						return result, db.Statement.Context.Err()
 					}
-					if hits.Partial && !slices.Contains(result.Partial, id) {
-						result.Partial = append(result.Partial, id)
-					}
-					if hits.Best <= 0 {
+					if m.score < min || m.score > upper {
 						continue
 					}
-					evidence.Score, evidence.Native, evidence.Detail = hits.Best, hits.Native, hits.Detail
+					a, b := gs.entries[m.left], gs.entries[m.right]
+					add(a, b, Evidence{Algorithm: id, Score: m.score, Native: m.native, Detail: edges.details[m.detail], LeftFile: a.FileUID, RightFile: b.FileUID})
 				}
-				add(a, b, evidence)
+				if edges.discarded && scan.Manifest != "" {
+					result.Partial = append(result.Partial, id)
+				}
+				continue
 			}
+			if !errors.Is(e, errOversizeIndex) {
+				return result, e
+			}
+		}
+		visit := func(m entity.SimilarityMatch) error {
+			i, j, ok, discard := gs.checkMatch(algorithm, m)
+			discardedOriginal = discardedOriginal || discard
+			if !ok {
+				return nil
+			}
+			a, b := gs.entries[i], gs.entries[j]
+			if !acceptStack(filter.Stack, sameStack(a, b, centers)) {
+				return nil
+			}
+			evidence := Evidence{Algorithm: id, Score: m.Score, Native: m.Native, Detail: m.Detail, LeftFile: m.LeftUID, RightFile: m.RightUID}
+			if m.Score > upper && algorithm.Kind == "photo-in-video" {
+				hits, e := reviewer.review(db, algorithm, m, min, upper, 0, 0)
+				if e != nil {
+					return e
+				}
+				if hits.Partial && !slices.Contains(result.Partial, id) {
+					result.Partial = append(result.Partial, id)
+				}
+				if hits.Best <= 0 {
+					return nil
+				}
+				evidence.Score, evidence.Native, evidence.Detail = hits.Best, hits.Native, hits.Detail
+			}
+			add(a, b, evidence)
+			return nil
+		}
+		if algorithm.Kind == "photo-in-video" {
+			// A frame comparison issues queries on the same transaction.
+			// Close each result set before running its nested lookup.
+			var matches []entity.SimilarityMatch
+			var left, right string
+			for {
+				query := db.Where("generation = ? AND score >= ?", scan.Generation, min)
+				if left != "" {
+					query = query.Where("left_uid > ? OR (left_uid = ? AND right_uid > ?)", left, left, right)
+				}
+				err = query.Order("left_uid, right_uid").Limit(1000).Find(&matches).Error
+				if err != nil {
+					break
+				}
+				for _, m := range matches {
+					if e := visit(m); e != nil {
+						return result, e
+					}
+				}
+				if len(matches) < 1000 {
+					break
+				}
+				left, right = matches[len(matches)-1].LeftUID, matches[len(matches)-1].RightUID
+			}
+		} else {
+			err = streamGroupMatches(db, scan, min, upper, visit)
+		}
+		if err != nil {
+			return result, err
+		}
+		if discardedOriginal && scan.Manifest != "" {
+			result.Partial = append(result.Partial, id)
 		}
 	}
 	sort.Strings(result.Pending)
 	sort.Strings(result.Partial)
-	grouped := rank(items, votes, filter, distinct)
+	var grouped []Group
+	if len(colors) > 0 {
+		f := filter
+		f.Minimum = maps.Clone(filter.Minimum)
+		f.Minimum["colorhash"] = colorMinimum
+		grouped, err = graph.rankWithColor(db.Statement.Context, f, distinct, colors, centers, excluded)
+		if err != nil {
+			return result, err
+		}
+	} else {
+		grouped = graph.rank(filter, distinct)
+	}
 	for i := range grouped {
 		g := &grouped[i]
 		if g.Center.LibraryUID != "" {
@@ -281,17 +331,11 @@ func groups(db *gorm.DB, session *entity.Session, filter Filter, all bool) (Resu
 		}
 	}
 	result.Total = len(grouped)
+	result.Groups = grouped
 	if all {
-		result.Groups = grouped
 		return result, nil
 	}
-	count := filter.Count
-	if count == 0 {
-		count = 100
-	}
-	start := min(filter.Offset, len(grouped))
-	result.Groups = grouped[start : start+min(count, len(grouped)-start)]
-	return result, nil
+	return resultPage(result, filter), nil
 }
 
 // preferredPhoto uses resolution first and then file size to choose the default photo.
@@ -310,7 +354,12 @@ func preferredPhoto(g Group) string {
 	return best.UID
 }
 
-// better orders pairs by independent votes, mean score and stable identifier.
+func jpegOriginal(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasSuffix(name, ".jpg") || strings.HasSuffix(name, ".jpeg")
+}
+
+// better orders pairs by independent votes, mean score and stable identifiers.
 func better(a, b Member) bool {
 	if len(a.Evidence) != len(b.Evidence) {
 		return len(a.Evidence) > len(b.Evidence)
@@ -318,78 +367,10 @@ func better(a, b Member) bool {
 	if a.Mean != b.Mean {
 		return a.Mean > b.Mean
 	}
+	if a.UID == b.UID {
+		return a.FileUID < b.FileUID
+	}
 	return a.UID < b.UID
-}
-
-// rank resolves overlapping stars deterministically before applying the display sort.
-func rank(items map[string]Item, votes map[pair]map[string]Evidence, f Filter, distinct distinctPhotos) []Group {
-	neighbors := map[string][]Member{}
-	for p, m := range votes {
-		if len(m) < f.Quorum {
-			continue
-		}
-		es := make([]Evidence, 0, len(m))
-		mean := 0.0
-		for _, e := range m {
-			es = append(es, e)
-		}
-		sort.Slice(es, func(i, j int) bool { return es[i].Algorithm < es[j].Algorithm })
-		for _, e := range es {
-			mean += e.Score
-		}
-		mean /= float64(len(es))
-		for _, ids := range [][2]string{{p.left, p.right}, {p.right, p.left}} {
-			i := items[ids[0]]
-			if i.Copy || f.Kind != "all" && f.Kind != "" && (i.Kind != f.Kind || items[ids[1]].Kind != f.Kind) {
-				continue
-			}
-			neighbors[i.UID] = append(neighbors[i.UID], Member{items[ids[1]], es, mean})
-		}
-	}
-	groups := make([]Group, 0, len(neighbors))
-	for uid, m := range neighbors {
-		sort.Slice(m, func(i, j int) bool { return better(m[i], m[j]) })
-		groups = append(groups, Group{Center: items[uid], Members: m})
-	}
-	order := func(a, b Group, count bool) bool {
-		if count && len(a.Members) != len(b.Members) {
-			return len(a.Members) > len(b.Members)
-		}
-		x, y := a.Members[0], b.Members[0]
-		x.UID = a.Center.UID
-		y.UID = b.Center.UID
-		return better(x, y)
-	}
-	sort.Slice(groups, func(i, j int) bool { return order(groups[i], groups[j], true) })
-	claimed := map[string]bool{}
-	out := make([]Group, 0, len(groups))
-	for _, g := range groups {
-		if claimed[g.Center.UID] {
-			continue
-		}
-		kept := g.Members[:0]
-		for _, m := range g.Members {
-			if !claimed[m.UID] && (len(distinct[photoIdentity(m.Item)]) == 0 || !slices.ContainsFunc(kept, func(previous Member) bool {
-				return distinct.separates(previous.Item, m.Item)
-			})) {
-				kept = append(kept, m)
-			}
-		}
-		if len(kept) == 0 {
-			continue
-		}
-		g.Members = kept
-		g.PreferredUID = preferredPhoto(g)
-		claimed[g.Center.UID] = true
-		for _, m := range kept {
-			claimed[m.UID] = true
-		}
-		data, _ := json.Marshal(g)
-		g.Version = fmt.Sprintf("%x", sha256.Sum256(data))
-		out = append(out, g)
-	}
-	sort.Slice(out, func(i, j int) bool { return order(out[i], out[j], f.Order == "count") })
-	return out
 }
 
 // Saved lists persisted stacks whose center and at least one member are visible.

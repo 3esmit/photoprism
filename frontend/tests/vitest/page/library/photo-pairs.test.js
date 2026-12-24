@@ -50,6 +50,20 @@ describe("Photo pairs", () => {
     await wrapper.setProps({ algorithms: [] });
     expect(vm.filter.Algorithms).toEqual([]);
   });
+  it("loads neighbors once the new source's available algorithms are known", async () => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({ data: page });
+    const vm = panel("");
+    await nextTick();
+    vm.neighbors("file2");
+    await wrapper.setProps({ ready: false, source: "file2", algorithms: [] });
+    expect(post).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ ready: true, algorithms: [algorithms[1]] });
+    await nextTick();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]).toMatchObject({ Algorithms: ["pdq"], FileUID: "file2" });
+    expect(vm.formatSize(2048)).toBe("2");
+    expect(vm.formatScore(100)).toBe("100");
+  });
   it("keeps the source file, ranges and quorum when paging, and resets after any filter change", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: page });
     const vm = panel();

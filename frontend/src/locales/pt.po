@@ -6408,3 +6408,12 @@ msgstr "Texto confiável insuficiente"
 
 msgid "This result changed. Select the action again before combining."
 msgstr "Este resultado mudou. Escolha a ação novamente antes de combinar."
+
+msgid "Not selected"
+msgstr "Não selecionado"
+
+msgid "Remaining"
+msgstr "Restantes"
+
+msgid "Group actions include eligible files that are not shown yet."
+msgstr "As ações do grupo também se aplicam aos ficheiros elegíveis que ainda não aparecem na lista."

@@ -18,7 +18,6 @@ import (
 
 	"github.com/photoprism/photoprism/internal/config"
 	"github.com/photoprism/photoprism/internal/photoprism"
-	"github.com/photoprism/photoprism/internal/thumb"
 	"github.com/photoprism/photoprism/pkg/fs"
 )
 
@@ -105,22 +104,7 @@ func recognizeText(ctx context.Context, conf *config.Config, item Item, allowExt
 		return doc, errors.New("OCR source changed")
 	}
 	visual := path
-	// Read a JPEG or PNG directly. A same-stem sidecar can belong to a
-	// different rendition with different lettering.
-	if mf, e := photoprism.NewMediaFile(path); e == nil && !mf.IsPreviewImage() {
-		if preview, e := mf.PreviewImage(); e == nil {
-			visual = preview.FileName()
-		}
-	}
-	variant := ""
-	if visual != path {
-		v, e := os.Stat(visual)
-		if e != nil {
-			return doc, e
-		}
-		variant = fmt.Sprintf("%d/%d", v.Size(), v.ModTime().UnixNano())
-	}
-	key := fmt.Sprintf("%x", sha256.Sum256([]byte("review-tsv-2/"+lang+"/"+item.Hash+"/"+variant)))
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte("review-original-tsv-3/"+lang+"/"+item.Hash)))
 	dir := filepath.Join(conf.CachePath(), "similarity", "ocr-review", key[:2])
 	cache := filepath.Join(dir, key+".json")
 	read := func() bool {
@@ -146,15 +130,19 @@ func recognizeText(ctx context.Context, conf *config.Config, item Item, allowExt
 	if e != nil || !strings.EqualFold(source.Hash(), item.Hash) {
 		return doc, errors.New("OCR source content changed")
 	}
-	// Prefer an existing oriented preview at review resolution. Do not generate
-	// new library thumbnails, sidecars or originals from a review request.
-	if mf, e := photoprism.NewMediaFile(visual); e == nil {
-		if cached, e := thumb.Sizes[thumb.Fit1920].FileName(mf.Hash(), conf.ThumbCachePath()); e == nil && fs.FileExists(cached) {
-			visual = cached
-		}
-	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	if ext := strings.ToLower(filepath.Ext(path)); ext == ".heic" || ext == ".heif" {
+		tmp, e := os.MkdirTemp("", "photoprism-review-")
+		if e != nil {
+			return doc, e
+		}
+		defer os.RemoveAll(tmp)
+		visual = filepath.Join(tmp, "original.jpg")
+		if e = exec.CommandContext(ctx, "heif-convert", "--quiet", "-q", "98", path, visual).Run(); e != nil {
+			return doc, e
+		}
+	}
 	cmd := exec.CommandContext(ctx, "tesseract", visual, "stdout", "-l", lang, "--psm", "11", "tsv")
 	cmd.Env = append(os.Environ(), "OMP_THREAD_LIMIT=1")
 	stdout, err := cmd.StdoutPipe()

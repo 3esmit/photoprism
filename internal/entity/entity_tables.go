@@ -85,7 +85,7 @@ func (list Tables) WaitForMigration(db *gorm.DB) error {
 	for name := range list {
 		for i := 0; i <= attempts; i++ {
 			count := RowCount{}
-			if err := db.Raw(fmt.Sprintf("SELECT COUNT(*) AS count FROM %s", name)).Scan(&count).Error; err == nil {
+			if err := db.Raw(fmt.Sprintf("SELECT EXISTS(SELECT 1 FROM %s LIMIT 1) AS count", name)).Scan(&count).Error; err == nil {
 				log.Tracef("migrate: %s migrated", clean.Log(name))
 				break
 			} else {

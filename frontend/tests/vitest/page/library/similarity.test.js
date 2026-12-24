@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, shallowMount } from "@vue/test-utils";
 import api from "common/api";
 import Similarity from "page/library/similarity.vue";
 
@@ -91,7 +92,7 @@ describe("Library similarity", () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: { Groups: [group], Pending: [], Total: 1 } });
     await vm.refresh(true);
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0]).toEqual(["similarity/groups", expect.objectContaining({ Minimum: vm.minimum, Quorum: 2 })]);
+    expect(post.mock.calls[0]).toEqual(["similarity/groups", expect.objectContaining({ Minimum: vm.minimum, Quorum: 2 }), { signal: expect.any(AbortSignal) }]);
     vm.stackable = Similarity.computed.stackable.call(vm);
     vm.preferred.reviewed = "selected";
     await vm.apply();
@@ -119,5 +120,89 @@ describe("Library similarity", () => {
     await vm.showSaved();
     expect(vm.saved).toBe(true);
     expect(vm.groups[0].Center.UID).toBe("p1");
+  });
+  it("overlaps the default search with availability and only shows results for available algorithms", async () => {
+    let finish;
+    const catalog = { Jobs: {}, Algorithms: [{ ID: "sha1", Minimum: 100 }, { ID: "pdq", Minimum: 88 }], Settings: [{ Algorithm: "pdq", Minimum: 91 }] };
+    const get = vi.spyOn(api, "get").mockResolvedValueOnce({ data: catalog })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const post = vi.spyOn(api, "post").mockResolvedValueOnce({ data: { Groups: [{ Version: "stale" }], Total: 1 } })
+      .mockResolvedValueOnce({ data: { Groups: [{ Version: "current" }], Total: 1 } });
+    const wrapper = shallowMount({ ...Similarity, render: () => null }, {
+      global: { mocks: { $gettext: s => s, $config: { deny: () => false } } },
+    });
+    try {
+      expect(get.mock.calls.map(([url]) => url)).toEqual(["similarity", "similarity/algorithms"]);
+      await flushPromises();
+      expect(post.mock.calls[0][1].Minimum).toEqual({ sha1: 100, pdq: 91 });
+      expect(wrapper.vm.groups).toEqual([]);
+      finish({ data: ["sha1"] });
+      await flushPromises();
+      expect(post.mock.calls[0][2].signal.aborted).toBe(true);
+      expect(post.mock.calls[1][1].Minimum).toEqual({ sha1: 100 });
+      expect(wrapper.vm.groups).toEqual([{ Version: "current" }]);
+      expect(wrapper.vm.busy).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+  it("aborts superseded pages and discards late failures and filtered results", async () => {
+    const vm = context();
+    let reject, finish;
+    const post = vi.spyOn(api, "post")
+      .mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
+      .mockResolvedValueOnce({ data: { Groups: [{ Version: "second" }], Total: 60 } })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = vm.refresh(false);
+    vm.page = 2;
+    await vm.refresh(false, true);
+    expect(post.mock.calls[0][2].signal.aborted).toBe(true);
+    reject(new Error("stale"));
+    await first;
+    expect(vm.error).toBe("");
+    expect(vm.groups[0].Version).toBe("second");
+    vm.page = 3;
+    const pending = vm.refresh(false, true);
+    Similarity.watch.options.call(vm);
+    finish({ data: { Groups: [{ Version: "third" }], Total: 60 } });
+    await pending;
+    expect(post.mock.calls[2][2].signal.aborted).toBe(true);
+    expect(vm.page).toBe(1);
+    expect(vm.groups).toEqual([]);
+    expect(vm.filter).toBeNull();
+    expect(vm.busy).toBe(false);
+  });
+  it("keeps pagination in sync after cancellation and clears results on permission changes", async () => {
+    const vm = context();
+    let finish;
+    vi.spyOn(api, "post").mockResolvedValueOnce({ data: { Groups: [{ Version: "second" }], Total: 60 } })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce({ response: { status: 403, data: { error: "denied" } } });
+    vm.page = 2;
+    await vm.refresh(false, true);
+    const resize = vm.resizePage(100);
+    vm.cancelSearch();
+    finish({ data: { Groups: [], Total: 0 } });
+    await resize;
+    expect(vm.page).toBe(2);
+    expect(vm.count).toBe(25);
+    expect(vm.groups[0].Version).toBe("second");
+    await vm.refresh(false, true);
+    expect(vm.groups).toEqual([]);
+    expect(vm.filter).toBeNull();
+    expect(vm.error).toBe("denied");
+  });
+  it("only refreshes results after a selected scan finishes", async () => {
+    const vm = context();
+    vm.searched = true;
+    vm.jobs = { crop: { State: "running" }, pdq: { State: "running" } };
+    vm.loadAvailability = vi.fn();
+    vm.refresh = vi.fn();
+    vi.spyOn(api, "get").mockResolvedValueOnce({ data: { Jobs: { pdq: { State: "running" } } } })
+      .mockResolvedValueOnce({ data: { Jobs: {} } });
+    await vm.status(false);
+    expect(vm.refresh).not.toHaveBeenCalled();
+    await vm.status(false);
+    expect(vm.refresh).toHaveBeenCalledExactlyOnceWith(false, true);
   });
 });

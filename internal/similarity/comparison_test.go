@@ -82,7 +82,7 @@ func TestCompareFiltersAndStack(t *testing.T) {
 	require.NoError(t, db.Create(&entity.SimilarityScan{Algorithm: "ahash", Generation: "still", Minimum: 80}).Error)
 	for _, ids := range [][2]int{{0, 1}, {0, 2}, {0, 3}} {
 		a, b := files[ids[0]], files[ids[1]]
-		require.NoError(t, db.Create(&entity.SimilarityMatch{Algorithm: "ahash", Generation: "still", LeftUID: a.FileUID, RightUID: b.FileUID, LeftHash: a.FileHash, RightHash: b.FileHash, Score: 95}).Error)
+		require.NoError(t, db.Create(&entity.SimilarityMatch{Algorithm: "ahash", Generation: "still", LeftUID: a.FileUID, RightUID: b.FileUID, LeftHash: a.FileHash, RightHash: b.FileHash, Inputs: pairInputs(revision[ids[0]], revision[ids[1]]), Score: 95}).Error)
 	}
 	still := Filter{Minimum: map[string]float64{"ahash": 90}, Quorum: 1, Stack: "stacked"}
 	already, err := Groups(db, nil, still)
