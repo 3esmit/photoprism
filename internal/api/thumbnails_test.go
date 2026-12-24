@@ -504,7 +504,7 @@ func TestCoverFile(t *testing.T) {
 
 	t.Run("Render", func(t *testing.T) {
 		cachePath := setTestCachePath(t)
-		name, err := coverFile(conf, fileName, f)
+		name, err := coverFile(t.Context(), conf, fileName, f)
 		require.NoError(t, err)
 		assert.True(t, strings.HasSuffix(name, fileHash+"_1024x341_focus.webp"))
 		assert.Len(t, cachedFiles(t, cachePath), 1)
@@ -512,16 +512,16 @@ func TestCoverFile(t *testing.T) {
 	t.Run("InsufficientStorage", func(t *testing.T) {
 		cachePath := setTestCachePath(t)
 		setTestInsufficientStorage(t, conf)
-		_, err := coverFile(conf, fileName, f)
+		_, err := coverFile(t.Context(), conf, fileName, f)
 		assert.ErrorIs(t, err, thumb.ErrNotCached)
 		assertNoCacheEntries(t, cachePath)
 	})
 	t.Run("CachedWithInsufficientStorage", func(t *testing.T) {
 		setTestCachePath(t)
-		cached, err := coverFile(conf, fileName, f)
+		cached, err := coverFile(t.Context(), conf, fileName, f)
 		require.NoError(t, err)
 		setTestInsufficientStorage(t, conf)
-		name, err := coverFile(conf, fileName, f)
+		name, err := coverFile(t.Context(), conf, fileName, f)
 		require.NoError(t, err)
 		assert.Equal(t, cached, name)
 	})
@@ -530,11 +530,11 @@ func TestCoverFile(t *testing.T) {
 		setTestCachePath(t)
 		SetTestThumbUncached(t, false)
 		CreateTestThumb(t, fileName, fileHash, thumb.SizeFit720)
-		cached, err := coverFile(conf, fileName, f)
+		cached, err := coverFile(t.Context(), conf, fileName, f)
 		require.NoError(t, err)
 		assert.True(t, strings.HasSuffix(cached, "_720x240_focus.webp"))
 		setTestInsufficientStorage(t, conf)
-		name, err := coverFile(conf, fileName, f)
+		name, err := coverFile(t.Context(), conf, fileName, f)
 		require.NoError(t, err)
 		assert.Equal(t, cached, name)
 	})
@@ -678,14 +678,14 @@ func TestCoverWithoutOriginal(t *testing.T) {
 		CreateTestThumb(t, fileName, fileHash, thumb.SizeFit720)
 		small, err := thumb.CoverFromFile(fileName, fileHash, conf.ThumbCachePath(), 1024, 768, 0, false, true)
 		require.NoError(t, err)
-		large, err := coverFile(conf, fileName, f)
+		large, err := coverFile(t.Context(), conf, fileName, f)
 		require.NoError(t, err)
 		require.NotEqual(t, small, large)
 
 		// A render from the stored size would now yield the smaller cover from fit_720.
 		stale := *f
 		stale.FileWidth, stale.FileHeight = 3648, 2736
-		name, err := coverWithoutOriginal(conf, missing, &stale)
+		name, err := coverWithoutOriginal(t.Context(), conf, missing, &stale)
 		require.NoError(t, err)
 		assert.Equal(t, large, name)
 	})
@@ -693,12 +693,12 @@ func TestCoverWithoutOriginal(t *testing.T) {
 		cachePath := setTestCachePath(t)
 		CreateTestThumb(t, fileName, fileHash, thumb.SizeFit720)
 
-		name, err := coverWithoutOriginal(conf, missing, f)
+		name, err := coverWithoutOriginal(t.Context(), conf, missing, f)
 		require.NoError(t, err)
 		assert.True(t, strings.HasSuffix(name, "_720x240_focus.webp"), name)
 		assert.Len(t, cachedFiles(t, cachePath), 2)
 
-		again, err := coverWithoutOriginal(conf, missing, f)
+		again, err := coverWithoutOriginal(t.Context(), conf, missing, f)
 		require.NoError(t, err)
 		assert.Equal(t, name, again)
 		assert.Len(t, cachedFiles(t, cachePath), 2)
@@ -708,14 +708,14 @@ func TestCoverWithoutOriginal(t *testing.T) {
 		CreateTestThumb(t, fileName, fileHash, thumb.SizeFit720)
 		setTestInsufficientStorage(t, conf)
 
-		_, err := coverWithoutOriginal(conf, missing, f)
+		_, err := coverWithoutOriginal(t.Context(), conf, missing, f)
 		assert.ErrorIs(t, err, thumb.ErrNotCached)
 		assert.Len(t, cachedFiles(t, cachePath), 1)
 	})
 	t.Run("NothingCached", func(t *testing.T) {
 		setTestCachePath(t)
 
-		_, err := coverWithoutOriginal(conf, missing, f)
+		_, err := coverWithoutOriginal(t.Context(), conf, missing, f)
 		assert.ErrorIs(t, err, thumb.ErrNotCached)
 	})
 }

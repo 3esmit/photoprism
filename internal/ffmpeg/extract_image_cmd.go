@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"context"
 	"os/exec"
 
 	"github.com/photoprism/photoprism/internal/ffmpeg/encode"
@@ -21,6 +22,16 @@ func ExtractImageCmd(videoName, imageName string, opt *encode.Options) *exec.Cmd
 
 // ExtractJpegImageCmd extracts a JPEG still image from the specified source video file.
 func ExtractJpegImageCmd(videoName, imageName string, opt *encode.Options) *exec.Cmd {
+	return extractJpegImageCmd(context.Background(), videoName, imageName, opt)
+}
+
+// PreviewJpegCmd extracts a frame for a local HTTP preview with bounded decoder
+// concurrency and stops when the request ends.
+func PreviewJpegCmd(ctx context.Context, videoName, imageName string, opt *encode.Options) *exec.Cmd {
+	return extractJpegImageCmd(ctx, videoName, imageName, opt, "-nostdin", "-protocol_whitelist", "file", "-threads", "2", "-filter_threads", "1")
+}
+
+func extractJpegImageCmd(ctx context.Context, videoName, imageName string, opt *encode.Options, inputOptions ...string) *exec.Cmd {
 	// TODO: Adjust command flags for correct colors with HDR10-encoded HEVC videos,
 	//       see https://github.com/photoprism/photoprism/issues/4488.
 	// Unfortunately, this filter would render thumbnails of non-HDR videos too dark:
@@ -32,7 +43,8 @@ func ExtractJpegImageCmd(videoName, imageName string, opt *encode.Options) *exec
 		"-hwaccel", "none", // disable hardware acceleration
 		"-err_detect", "ignore_err", // ignore errors
 		"-ss", opt.SeekOffset, // open video at this position
-	}, encode.InputArgs(videoName)...)
+	}, inputOptions...)
+	args = append(args, encode.InputArgs(videoName)...)
 
 	args = append(args,
 		"-ss", opt.TimeOffset, // extract image at this position
@@ -45,7 +57,7 @@ func ExtractJpegImageCmd(videoName, imageName string, opt *encode.Options) *exec
 	)
 
 	// #nosec G204 -- paths and flags are created by the application, not user input.
-	return exec.Command(opt.Bin, args...)
+	return exec.CommandContext(ctx, opt.Bin, args...)
 }
 
 // ExtractPngImageCmd extracts a PNG still image from the specified source video file.

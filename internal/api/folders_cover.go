@@ -101,7 +101,7 @@ func FolderCover(router *gin.RouterGroup) {
 
 		var thumbnail string
 
-		thumbnail, err = thumbFile(conf, conf.ThumbUncached(), fileName, f.FileHash, size, f.FileOrientation)
+		thumbnail, err = thumbFile(c.Request.Context(), conf, conf.ThumbUncached(), fileName, &f, size)
 
 		if err != nil {
 			if errors.Is(err, thumb.ErrNotCached) {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -96,7 +97,9 @@ func GetThumb(router *gin.RouterGroup) {
 					return
 				}
 
-				fileName, err = crop.FromRequest(fileHash, cropArea, cropSize, conf.ThumbCachePath())
+				fileName, err = withThumbSlot(c.Request.Context(), 1, func() (string, error) {
+					return crop.FromRequest(fileHash, cropArea, cropSize, conf.ThumbCachePath())
+				})
 			}
 
 			if err != nil {
@@ -215,7 +218,7 @@ func GetThumb(router *gin.RouterGroup) {
 		if fileName, err = fs.Resolve(fileName); err != nil {
 			// Serve or render a cover from cached thumbnails instead, as other sizes are served from the cache above.
 			if cover && !attachment {
-				if thumbName, coverErr := coverWithoutOriginal(conf, photoprism.FileName(f.FileRoot, f.FileName), f); coverErr == nil {
+				if thumbName, coverErr := coverWithoutOriginal(c.Request.Context(), conf, photoprism.FileName(f.FileRoot, f.FileName), f); coverErr == nil {
 					c.Header(header.CacheControl, header.CacheControlNoStore)
 					c.File(thumbName)
 					return
@@ -253,9 +256,13 @@ func GetThumb(router *gin.RouterGroup) {
 
 		// Try to find or create thumbnail image.
 		if cover {
-			thumbName, err = coverFile(conf, fileName, f)
+			thumbName, err = coverFile(c.Request.Context(), conf, fileName, f)
 		} else {
-			thumbName, err = thumbFile(conf, conf.ThumbUncached() || size.Uncached(), fileName, f.FileHash, size, f.FileOrientation)
+			thumbName, err = thumbFile(c.Request.Context(), conf, conf.ThumbUncached() || size.Uncached(), fileName, f, size)
+		}
+
+		if c.Request.Context().Err() != nil {
+			return
 		}
 
 		// Without storage for rendering a size on demand, use the largest pre-generated size instead.
@@ -264,7 +271,7 @@ func GetThumb(router *gin.RouterGroup) {
 		if errors.Is(err, thumb.ErrNotCached) && !cover && size.Uncached() {
 			if name, s := thumb.Find(conf.ThumbSizePrecached()); name != "" {
 				sizeName, size, fallback = name, s, true
-				thumbName, err = thumbFile(conf, false, fileName, f.FileHash, size, f.FileOrientation)
+				thumbName, err = thumbFile(c.Request.Context(), conf, false, fileName, f, size)
 			}
 		}
 
@@ -373,19 +380,21 @@ func thumbLogName(fileHash string) string {
 
 // thumbFile returns the cached thumbnail of the size for the original, and renders a missing one only if render is
 // true and storage is sufficient for writing it to the cache; otherwise a missing one returns thumb.ErrNotCached.
-func thumbFile(conf *config.Config, render bool, fileName, fileHash string, size thumb.Size, orientation int) (string, error) {
-	thumbName, err := size.FromCache(fileName, fileHash, conf.ThumbCachePath())
+func thumbFile(ctx context.Context, conf *config.Config, render bool, fileName string, f *entity.File, size thumb.Size) (string, error) {
+	thumbName, err := size.FromCache(fileName, f.FileHash, conf.ThumbCachePath())
 
 	if !errors.Is(err, thumb.ErrNotCached) || !render || conf.InsufficientStorage() {
 		return thumbName, err
 	}
 
-	return size.FromFile(fileName, fileHash, conf.ThumbCachePath(), orientation)
+	return renderThumb(ctx, conf, fileName, f, func(src string, orientation int) (string, error) {
+		return size.FromFile(src, f.FileHash, conf.ThumbCachePath(), orientation)
+	})
 }
 
 // coverFile returns the cover thumbnail of the file, and renders a missing one only if storage is sufficient. It is
 // rendered from the original only if thumb-uncached is enabled, see thumb.CoverFromFile.
-func coverFile(conf *config.Config, fileName string, f *entity.File) (string, error) {
+func coverFile(ctx context.Context, conf *config.Config, fileName string, f *entity.File) (string, error) {
 	// Checks the cache first, so that storage is only checked on a miss.
 	thumbName, err := thumb.CoverSize(f.FileWidth, f.FileHeight).FromCache(fileName, f.FileHash, conf.ThumbCachePath())
 
@@ -393,17 +402,36 @@ func coverFile(conf *config.Config, fileName string, f *entity.File) (string, er
 		return thumbName, err
 	}
 
-	return thumb.CoverFromFile(fileName, f.FileHash, conf.ThumbCachePath(), f.FileWidth, f.FileHeight, f.FileOrientation,
-		conf.ThumbUncached(), !conf.InsufficientStorage())
+	if conf.InsufficientStorage() {
+		return thumb.CoverFromFile(fileName, f.FileHash, conf.ThumbCachePath(), f.FileWidth, f.FileHeight, f.FileOrientation, conf.ThumbUncached(), false)
+	}
+
+	// Use a cached fit before decoding a movie, even if FFmpeg is disabled.
+	if !conf.ThumbUncached() || isThumbVideo(fileName, f) {
+		name, fitErr := renderCachedCover(ctx, conf, fileName, f)
+		if !conf.ThumbUncached() || !errors.Is(fitErr, thumb.ErrNotCached) {
+			return name, fitErr
+		}
+	}
+
+	return renderThumb(ctx, conf, fileName, f, func(src string, orientation int) (string, error) {
+		return thumb.CoverFromFile(src, f.FileHash, conf.ThumbCachePath(), f.FileWidth, f.FileHeight, orientation, true, true)
+	})
 }
 
 // coverWithoutOriginal returns the largest cached cover of the file, or else renders one from cached fit thumbnails
 // if storage is sufficient, for use while the original is unavailable.
-func coverWithoutOriginal(conf *config.Config, fileName string, f *entity.File) (string, error) {
+func coverWithoutOriginal(ctx context.Context, conf *config.Config, fileName string, f *entity.File) (string, error) {
 	if thumbName, err := thumb.CachedCover(f.FileHash, conf.ThumbCachePath()); err == nil {
 		return thumbName, nil
 	}
 
-	return thumb.CoverFromFile(fileName, f.FileHash, conf.ThumbCachePath(), f.FileWidth, f.FileHeight, f.FileOrientation,
-		false, !conf.InsufficientStorage())
+	return renderCachedCover(ctx, conf, fileName, f)
+}
+
+func renderCachedCover(ctx context.Context, conf *config.Config, fileName string, f *entity.File) (string, error) {
+	return withThumbSlot(ctx, 1, func() (string, error) {
+		return thumb.CoverFromFile(fileName, f.FileHash, conf.ThumbCachePath(), f.FileWidth, f.FileHeight, f.FileOrientation,
+			false, !conf.InsufficientStorage())
+	})
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/photoprism/photoprism/pkg/clean"
 	"github.com/photoprism/photoprism/pkg/fs"
+	"github.com/photoprism/photoprism/pkg/media"
 )
 
 // Suffix returns the thumb cache file suffix.
@@ -94,6 +95,13 @@ func FromFile(imageName, hash, thumbPath string, width, height, orientation int,
 		return fileName, err
 	} else if !errors.Is(err, ErrNotCached) {
 		return "", err
+	}
+
+	// govips reads the whole input before detecting its format. Never hand it
+	// a movie or audio file when a caller has no preview image for the media.
+	switch media.FromName(imageName) {
+	case media.Video, media.Audio:
+		return "", ErrNotCached
 	}
 
 	// Use libvips to generate thumbnails?
