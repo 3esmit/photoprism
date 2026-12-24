@@ -204,9 +204,8 @@ export default {
     };
   },
   computed: {
-    // Match the permissions required by the Review Faces tab.
     canReviewFaces() {
-      return this.$config.feature("people") && this.$config.allow("people", "manage") && this.$config.allow("files", "update");
+      return this.$config.allowFaceReview();
     },
     suggestedPeople() {
       return faceSuggestions(this.people);
