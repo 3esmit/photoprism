@@ -24,6 +24,7 @@ type SimilarityMatch struct {
 	RightUID   string `gorm:"column:right_uid;primaryKey;size:42"`
 	LeftHash   string `gorm:"size:40"`
 	RightHash  string `gorm:"size:40"`
+	Inputs     string `gorm:"size:64"`
 	Algorithm  string `gorm:"size:48;index"`
 	Score      float64
 	Native     float64

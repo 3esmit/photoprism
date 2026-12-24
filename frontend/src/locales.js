@@ -31,7 +31,8 @@ export const DateLocales = (locale, dateLocale) => {
 // it uses the current locale and its date locale.
 export const VuetifyLocale = (locale) => {
   const dateLocale = locale === undefined ? $config.getDateLocale() : undefined;
-  locale = locale ?? $config.getLanguageLocale();
+  // Vuetify passes its locale directly to Intl when formatting inputs and page numbers.
+  locale = (locale ?? $config.getLanguageLocale()).replaceAll("_", "-");
 
   return {
     locale: Locale(locale),

@@ -137,10 +137,11 @@ describe("locales DateLocales", () => {
   });
   it("should build the Vuetify locale and date options from one locale", () => {
     const options = VuetifyLocale("pt_BR");
-    expect(options.locale.locale).toBe("pt_BR");
-    expect(options.locale.fallback).toBe("pt_BR");
-    expect(Object.keys(options.locale.messages)).toEqual(["pt_BR"]);
-    expect(options.date).toEqual({ locale: { pt_BR: "pt-BR" } });
+    expect(options.locale.locale).toBe("pt-BR");
+    expect(options.locale.fallback).toBe("pt-BR");
+    expect(Object.keys(options.locale.messages)).toEqual(["pt-BR"]);
+    expect(options.date).toEqual({ locale: { "pt-BR": "pt-BR" } });
+    expect(createVuetify(options).locale.n(87.5)).toBe("87,5");
     expect(VuetifyLocale("ar").locale.rtl).toEqual({ ar: true });
     expect(VuetifyLocale("ar").date).toEqual({ locale: {} });
     expect(VuetifyLocale("en").date).toEqual({ locale: {} });

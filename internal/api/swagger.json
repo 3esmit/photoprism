@@ -5016,9 +5016,24 @@
                 "detail": {
                     "type": "string"
                 },
+                "files": {
+                    "items": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "type": "array"
+                },
+                "leftFile": {
+                    "type": "string"
+                },
                 "native": {
                     "format": "float64",
                     "type": "number"
+                },
+                "rightFile": {
+                    "type": "string"
                 },
                 "score": {
                     "format": "float64",
@@ -5085,14 +5100,27 @@
                 "hash": {
                     "type": "string"
                 },
+                "height": {
+                    "type": "integer"
+                },
                 "kind": {
+                    "type": "string"
+                },
+                "libraryUID": {
                     "type": "string"
                 },
                 "name": {
                     "type": "string"
                 },
+                "size": {
+                    "format": "int64",
+                    "type": "integer"
+                },
                 "uid": {
                     "type": "string"
+                },
+                "width": {
+                    "type": "integer"
                 }
             },
             "type": "object"
@@ -5125,6 +5153,209 @@
                     "type": "string"
                 },
                 "uid": {
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.PhotoBulkResult": {
+            "properties": {
+                "added": {
+                    "type": "integer"
+                },
+                "coverage": {
+                    "additionalProperties": {
+                        "$ref": "#/definitions/similarity.PhotoCoverage"
+                    },
+                    "type": "object"
+                },
+                "eligible": {
+                    "type": "integer"
+                },
+                "groups": {
+                    "type": "integer"
+                },
+                "indexed": {
+                    "type": "integer"
+                },
+                "missing": {
+                    "type": "integer"
+                },
+                "partial": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
+                "pending": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
+                "skipped": {
+                    "type": "integer"
+                },
+                "stale": {
+                    "type": "integer"
+                },
+                "verifying": {
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.PhotoCoverage": {
+            "properties": {
+                "eligible": {
+                    "type": "integer"
+                },
+                "indexed": {
+                    "type": "integer"
+                },
+                "missing": {
+                    "type": "integer"
+                },
+                "stale": {
+                    "type": "integer"
+                },
+                "verifying": {
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.PhotoPair": {
+            "properties": {
+                "extendsStack": {
+                    "type": "boolean"
+                },
+                "left": {
+                    "$ref": "#/definitions/similarity.Item"
+                },
+                "right": {
+                    "$ref": "#/definitions/similarity.Item"
+                },
+                "score": {
+                    "format": "float64",
+                    "type": "number"
+                },
+                "stackConflict": {
+                    "type": "boolean"
+                },
+                "stacked": {
+                    "type": "boolean"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "votes": {
+                    "items": {
+                        "$ref": "#/definitions/similarity.Evidence"
+                    },
+                    "type": "array"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.PhotoPairPage": {
+            "properties": {
+                "coverage": {
+                    "additionalProperties": {
+                        "$ref": "#/definitions/similarity.PhotoCoverage"
+                    },
+                    "type": "object"
+                },
+                "next": {
+                    "type": "string"
+                },
+                "pairs": {
+                    "items": {
+                        "$ref": "#/definitions/similarity.PhotoPair"
+                    },
+                    "type": "array"
+                },
+                "sourceReady": {
+                    "type": "boolean"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.PhotoPairQuery": {
+            "properties": {
+                "algorithms": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "cursor": {
+                    "type": "string"
+                },
+                "fileUID": {
+                    "type": "string"
+                },
+                "maximum": {
+                    "additionalProperties": {
+                        "format": "float64",
+                        "type": "number"
+                    },
+                    "type": "object"
+                },
+                "minimum": {
+                    "additionalProperties": {
+                        "format": "float64",
+                        "type": "number"
+                    },
+                    "type": "object"
+                },
+                "quorum": {
+                    "type": "integer"
+                },
+                "requestID": {
+                    "type": "string"
+                },
+                "stack": {
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.PhotoProgress": {
+            "properties": {
+                "processed": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.PhotoStackRequest": {
+            "properties": {
+                "filter": {
+                    "$ref": "#/definitions/similarity.PhotoPairQuery"
+                },
+                "left": {
+                    "type": "string"
+                },
+                "leftHash": {
+                    "type": "string"
+                },
+                "preferred": {
+                    "type": "string"
+                },
+                "right": {
+                    "type": "string"
+                },
+                "rightHash": {
+                    "type": "string"
+                },
+                "version": {
                     "type": "string"
                 }
             },
@@ -13790,6 +14021,256 @@
                     }
                 },
                 "summary": "returns ranked groups for the specified thresholds",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
+        "/api/v1/similarity/pairs/photos": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Algorithms, ranges, quorum, stack state, optional file UID, cursor and page size",
+                        "in": "body",
+                        "name": "query",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/similarity.PhotoPairQuery"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/similarity.PhotoPairPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "Search visual photo pairs by inclusive algorithm ranges and quorum",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
+        "/api/v1/similarity/pairs/photos/progress/{id}": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Client request identifier",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/similarity.PhotoProgress"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "Read progress of an active photo pair search",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
+        "/api/v1/similarity/pairs/photos/stack": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Reviewed files, version and filters",
+                        "in": "body",
+                        "name": "review",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/similarity.PhotoStackRequest"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "boolean"
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "Stack a reviewed physical file pair",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
+        "/api/v1/similarity/pairs/photos/stack-all": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Current photo pair filters",
+                        "in": "body",
+                        "name": "query",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/similarity.PhotoPairQuery"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/similarity.PhotoBulkResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "Stack matching photo pairs across all pages",
                 "tags": [
                     "Library"
                 ]

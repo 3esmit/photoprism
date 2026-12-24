@@ -5150,6 +5150,22 @@ msgstr "Mais duplicados"
 msgid "Media Type"
 msgstr "Tipo de multimédia"
 
+#: src/page/library/similarity.vue
+msgid "Search Algorithms"
+msgstr "Algoritmos da pesquisa"
+
+#: src/page/library/similarity.vue
+msgid "Photos in Videos"
+msgstr "Fotos em vídeos"
+
+#: src/page/library/similarity.vue
+msgid "Default Photo"
+msgstr "Foto predefinida"
+
+#: src/page/library/similarity.vue
+msgid "Exact Copy"
+msgstr "Cópia exata"
+
 #~ msgid "Allow configuration and use of connected apps and services for remote uploads and sync."
 #~ msgstr "Permite a configuração e utilização de aplicações e serviços ligados para carregamentos e sincronização remotos."
 
@@ -6179,3 +6195,150 @@ msgstr "Tipo de multimédia"
 #~ msgstr ""
 #~ "O seu formato pode não ser suportado, ainda não foram convertidos para JPEG ou existem\n"
 #~ "            duplicados."
+
+msgid "dHash pairs"
+msgstr "Pares dHash"
+
+msgid "Find dHash matches for this file"
+msgstr "Buscar pares dHash deste arquivo"
+
+msgid "Partial scan coverage"
+msgstr "Cobertura parcial das varreduras"
+
+msgid "File UID (optional)"
+msgstr "UID do arquivo (opcional)"
+
+msgid "Indexed files"
+msgstr "Arquivos com assinatura válida"
+
+msgid "Missing signatures"
+msgstr "Assinaturas ausentes"
+
+msgid "Outdated or invalid signatures"
+msgstr "Assinaturas desatualizadas ou inválidas"
+
+msgid "The selected file has no current dHash signature."
+msgstr "O arquivo selecionado ainda não tem uma assinatura dHash válida."
+
+msgid "Find matches for this file"
+msgstr "Buscar pares deste arquivo"
+
+msgid "Verifying saved preview signatures"
+msgstr "Validando assinaturas de prévias"
+
+msgid "Show comparison"
+msgstr "Mostrar comparação"
+
+msgid "Maximum Similarity"
+msgstr "Similaridade máxima"
+
+msgid "Stack filter"
+msgstr "Empilhamento"
+
+msgid "Show all pairs"
+msgstr "Mostrar tudo"
+
+msgid "Only stacked pairs"
+msgstr "Apenas pares já empilhados"
+
+msgid "Only unstacked pairs"
+msgstr "Apenas pares não empilhados"
+
+msgid "Play sequence"
+msgstr "Reproduzir sequência"
+
+msgid "Pause sequence"
+msgstr "Pausar sequência"
+
+msgid "Play video"
+msgstr "Reproduzir vídeo"
+
+msgid "Play video from this frame"
+msgstr "Reproduzir vídeo daqui"
+
+msgid "Whole-video match"
+msgstr "Correspondência do vídeo inteiro"
+
+msgid "Comparison position"
+msgstr "Posição na comparação"
+
+msgid "Video position"
+msgstr "Posição no vídeo"
+
+msgid "Load more matching frames"
+msgstr "Carregar mais quadros correspondentes"
+
+msgid "Frame signatures are unavailable for this revision."
+msgstr "As assinaturas dos quadros estão indisponíveis para esta revisão."
+
+msgid "Unable to load the matching frame."
+msgstr "Não foi possível carregar o quadro correspondente."
+
+msgid "Unable to play this video."
+msgstr "Não foi possível reproduzir este vídeo."
+
+msgid "Files belong to different stacks."
+msgstr "Os arquivos pertencem a pilhas diferentes."
+
+msgid "The existing stack keeps its default."
+msgstr "A foto padrão da pilha existente será mantida."
+
+msgid "Already stacked"
+msgstr "Já empilhados"
+
+msgid "Stack selected files"
+msgstr "Empilhar"
+
+msgid "More confirmations are required to stack these files."
+msgstr "Estes arquivos precisam de mais confirmações para serem empilhados."
+
+msgid "Exact copies already share one library item."
+msgstr "As cópias idênticas já são representadas por um único item da biblioteca."
+
+msgid "Photo-in-video matches are for review only."
+msgstr "Correspondências entre foto e vídeo são apenas para revisão."
+
+msgid "Stack all"
+msgstr "Empilhar tudo"
+
+msgid "Stacks changed"
+msgstr "Pilhas alteradas"
+
+msgid "Files added"
+msgstr "Arquivos adicionados"
+
+msgid "Skipped"
+msgstr "Ignorados"
+
+msgid "Stack eligible results from every page using the current filters and confirmation count?"
+msgstr "Empilhar os resultados elegíveis de todas as páginas usando os filtros e o número de confirmações atuais?"
+
+msgid "Stack eligible results from every page using the current filters?"
+msgstr "Empilhar os resultados elegíveis de todas as páginas usando os filtros atuais?"
+
+msgid "The search has partial coverage. Only results found so far will be considered."
+msgstr "A cobertura da busca é parcial. Serão considerados os resultados encontrados até agora."
+
+msgid "Matches that would join different stacks or overlapping groups are skipped."
+msgstr "Correspondências que juntariam pilhas diferentes ou grupos sobrepostos serão ignoradas."
+
+msgid "Photo Pairs"
+msgstr "Pares de fotos"
+
+msgid "Required Confirmations"
+msgstr "Confirmações necessárias"
+
+msgid "Cancel Search"
+msgstr "Cancelar pesquisa"
+
+msgid "Search Progress"
+msgstr "Progresso da pesquisa"
+
+msgid "Signature Coverage"
+msgstr "Cobertura das assinaturas"
+
+msgid "The selected file has too few valid signatures for this confirmation count."
+msgstr "O ficheiro selecionado ainda não tem assinaturas válidas suficientes para o número de confirmações escolhido."
+
+msgid "Mean Similarity"
+msgstr "Semelhança média"

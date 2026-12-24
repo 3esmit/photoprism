@@ -6,6 +6,9 @@ import Similarity from "page/library/similarity.vue";
 function context() {
   const vm = { $gettext: (s) => s, $config: { deny: () => false } };
   Object.assign(vm, Similarity.data.call(vm), Similarity.methods);
+  for (const name of ["searchAlgorithms", "searchAlgorithmIds", "algorithmGroups", "photoVariantIds"]) {
+    Object.defineProperty(vm, name, { get: () => Similarity.computed[name].call(vm) });
+  }
   vm.algorithms = [{ ID: "pdq", Minimum: 88 }];
   vm.selected = ["pdq", "dhash"];
   vm.minimum = { pdq: 88, dhash: 92 };
@@ -15,6 +18,63 @@ function context() {
 
 describe("Library similarity", () => {
   afterEach(() => vi.restoreAllMocks());
+  it("groups photo, video and audio variants without merging distinct extractors", () => {
+    const vm = context();
+    vm.algorithms = ["sha1", "ahash", "phash", "ssdeep", "phash-video", "ssdeep-video", "ssdeep-audio", "ahash-photo-in-video"].map(ID => ({ ID }));
+    vm.selected = ["sha1", "ahash"];
+    const groups = Similarity.computed.algorithmGroups.call(vm);
+    const variants = Object.fromEntries(groups.map(g => [g.id, g.children.map(a => a.ID)]));
+    expect(variants).toEqual({
+      sha1: ["sha1"],
+      ahash: ["ahash", "ahash-photo-in-video"],
+      phash: ["phash"],
+      ssdeep: ["ssdeep", "ssdeep-video", "ssdeep-audio"],
+      "phash-video": ["phash-video"],
+    });
+    const ahash = groups.find(g => g.id === "ahash");
+    expect(ahash).toMatchObject({ allSelected: false, someSelected: true });
+    vm.selectGroup(ahash, true);
+    expect(vm.selected).toEqual(["sha1", "ahash", "ahash-photo-in-video"]);
+    expect(Similarity.computed.algorithmGroups.call(vm).find(g => g.id === "ahash").allSelected).toBe(true);
+    vm.toggleExpanded(ahash.id);
+    expect(vm.collapsed).toEqual(["ahash"]);
+    expect(vm.selected).toEqual(["sha1", "ahash", "ahash-photo-in-video"]);
+    vm.toggleExpanded(ahash.id);
+    expect(vm.collapsed).toEqual([]);
+    vm.selectGroup(ahash, false);
+    expect(vm.selected).toEqual(["sha1"]);
+  });
+  it("keeps a separate algorithm selection per media classification", async () => {
+    const vm = context();
+    vm.algorithms = [
+      { ID: "sha1", Kind: "file" },
+      { ID: "pdq", Kind: "image" },
+      { ID: "ahash", Kind: "image" },
+      { ID: "vpdq", Kind: "video" },
+      { ID: "chromaprint", Kind: "audio" },
+      { ID: "pdq-photo-in-video", Kind: "photo-in-video" },
+    ];
+    vm.selected = ["ahash"];
+    vm.minimum = { "pdq-photo-in-video": 88 };
+    vm.kind = "video";
+    Similarity.watch.kind.call(vm, "video", "all");
+    expect([...vm.searchAlgorithmIds]).toEqual(["sha1", "vpdq", "chromaprint"]);
+    expect(vm.selected).toEqual(["sha1", "vpdq"]);
+    vm.selected = ["vpdq"];
+    vm.kind = "photo-in-video";
+    Similarity.watch.kind.call(vm, "photo-in-video", "video");
+    expect(vm.selected).toEqual(["pdq-photo-in-video"]);
+    expect(Similarity.computed.canStack.call(vm)).toBe(false);
+    const post = vi.spyOn(api, "post").mockResolvedValue({ data: { Groups: [], Pending: [], Total: 0 } });
+    await vm.refresh(false);
+    expect(post.mock.calls[0][1]).toMatchObject({ Kind: "all", Minimum: { "pdq-photo-in-video": 88 } });
+    vm.kind = "video";
+    Similarity.watch.kind.call(vm, "video", "photo-in-video");
+    expect(vm.selected).toEqual(["vpdq"]);
+    vm.kind = "all";
+    Similarity.watch.kind.call(vm, "all", "video");
+    expect(vm.selected).toEqual(["ahash"]);
+  });
   it("previews using the chosen quorum and sends only the previewed versions on confirmation", async () => {
     const vm = context();
     const group = { Version: "reviewed", Members: [{ Copy: false }], Stacked: false };
@@ -23,21 +83,23 @@ describe("Library similarity", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]).toEqual(["similarity/groups", expect.objectContaining({ Minimum: vm.minimum, Quorum: 2 })]);
     vm.stackable = Similarity.computed.stackable.call(vm);
+    vm.preferred.reviewed = "selected";
     await vm.apply();
-    expect(post.mock.calls[1]).toEqual(["similarity/stacks", { Filter: vm.filter, Versions: ["reviewed"] }]);
+    expect(post.mock.calls[1]).toEqual(["similarity/stacks", { Filter: vm.filter, Versions: ["reviewed"], Preferred: { reviewed: "selected" } }]);
   });
   it("searches by media type, order and page and reports missing scans", async () => {
     const vm = context();
     vm.kind = "audio";
     vm.order = "count";
     vm.page = 2;
+    vm.searchMinimum.pdq = 91.5;
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: { Groups: [], Pending: ["pdq"], Total: 0 } });
     await vm.refresh(false, true);
-    expect(post.mock.calls[0][1]).toMatchObject({ Kind: "audio", Order: "count", Quorum: 1, Offset: 25 });
+    expect(post.mock.calls[0][1]).toMatchObject({ Kind: "audio", Order: "count", Quorum: 1, Offset: 25, Minimum: { pdq: 91.5, dhash: 92 } });
     expect(vm.pending).toEqual(["pdq"]);
     vm.scan = vi.fn();
     await vm.runPending();
-    expect(vm.scan).toHaveBeenCalledWith("pdq");
+    expect(vm.scan).toHaveBeenCalledWith("pdq", 91.5);
   });
   it("loads saved stacks independently of running a search", async () => {
     const vm = context();
