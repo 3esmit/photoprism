@@ -3,10 +3,12 @@ package photoprism
 import (
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/photoprism/photoprism/internal/config"
 	"github.com/photoprism/photoprism/internal/entity"
 	"github.com/photoprism/photoprism/internal/meta"
+	"github.com/photoprism/photoprism/pkg/clean"
 	"github.com/photoprism/photoprism/pkg/media"
 	"github.com/photoprism/photoprism/pkg/media/video"
 )
@@ -87,19 +89,49 @@ func matchingLivePhotoMetadata(image, movie meta.Data, mode string) bool {
 	return true
 }
 
-// hasOtherLiveFile reports whether another active file still qualifies the photo as live.
-func hasOtherLiveFile(photo *entity.Photo, fileID uint) bool {
+// otherLiveDuration returns the longest verified duration of another live capture in the stack.
+func (ind *Index) otherLiveDuration(photo *entity.Photo, fileID uint) (duration time.Duration) {
+	if !photo.HasID() {
+		return 0
+	}
+
+	legacy := Config().LivePhotoPairing() == config.LivePhotoPairLegacy
 	for _, file := range photo.AllFiles() {
 		if file.ID == fileID || file.FileMissing || file.DeletedAt.Valid || !file.FileVideo {
 			continue
 		}
-		if file.MediaType == entity.MediaLive {
-			return true
+
+		other, err := NewMediaFile(FileName(file.FileRoot, file.FileName))
+		if err != nil {
+			continue
 		}
-		if movie, err := NewMediaFile(FileName(file.FileRoot, file.FileName)); err == nil && movie.IsMov() && movie.IsLive(0) {
-			return true
+
+		// Cleanup can run after the rescan, so check the current file before restoring its timing.
+		fileDuration := file.FileDuration
+		switch {
+		case file.MediaType == entity.MediaLive:
+			// A partial rescan may not visit the directory with this image.
+			if jsonErr := other.CreateExifToolJson(ind.convert); jsonErr != nil {
+				log.Warnf("index: %s", clean.Error(jsonErr))
+			}
+			if !other.MetaData().HasVideoEmbedded {
+				continue
+			}
+			info := other.VideoInfo()
+			if !isMotionPhotoVideo(info) {
+				continue
+			}
+			fileDuration = info.Duration
+		case other.IsMov() && (!legacy || fileDuration > 0) && other.IsLive(fileDuration):
+			if !legacy {
+				fileDuration = other.VideoInfo().Duration
+			}
+		default:
+			continue
 		}
+
+		duration = max(duration, fileDuration)
 	}
 
-	return false
+	return duration
 }
