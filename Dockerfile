@@ -45,4 +45,8 @@ RUN chmod -R go-w /scripts
 # removed (no-op once the next dated base image picks up the new .my.cnf).
 COPY --chown=root:root --chmod=644 ./.my.cnf /etc/my.cnf
 
+# Include the optional local similarity extractors when building this image.
+ARG WITH_SIMILARITY=false
+RUN if [ "$WITH_SIMILARITY" = "true" ]; then sudo /scripts/install-similarity.sh; fi
+
 RUN sudo /scripts/install-yt-dlp.sh

@@ -292,4 +292,10 @@ var DialectMySQL = Migrations{
 		Stage:      "main",
 		Statements: []string{"UPDATE files SET file_chroma = CASE WHEN file_chroma = 0 AND (file_colors IS NULL OR file_colors = '') THEN -1 WHEN file_chroma >= 99 THEN 100 WHEN file_chroma = 1 AND EXISTS (SELECT 1 FROM migrations WHERE id = '20261010-000001') THEN 1 ELSE file_chroma + 1 END WHERE file_chroma >= 0;"},
 	},
+	{
+		ID:         "20261209-000001",
+		Dialect:    "mysql",
+		Stage:      "main",
+		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_scans (\n    algorithm VARCHAR(48) PRIMARY KEY,\n    generation VARCHAR(40),\n    manifest VARCHAR(64),\n    minimum DOUBLE,\n    incremental BOOLEAN\n);", "CREATE TABLE IF NOT EXISTS similarity_prints (\n    algorithm VARCHAR(48) NOT NULL,\n    file_uid VARCHAR(42) NOT NULL,\n    revision VARCHAR(80),\n    data LONGBLOB,\n    PRIMARY KEY (algorithm, file_uid)\n);", "CREATE TABLE IF NOT EXISTS similarity_matches (\n    generation VARCHAR(40) NOT NULL,\n    left_uid VARCHAR(42) NOT NULL,\n    right_uid VARCHAR(42) NOT NULL,\n    left_hash VARCHAR(40),\n    right_hash VARCHAR(40),\n    algorithm VARCHAR(48),\n    score DOUBLE,\n    native DOUBLE,\n    detail VARCHAR(512),\n    PRIMARY KEY (generation, left_uid, right_uid)\n);", "CREATE TABLE IF NOT EXISTS similarity_stack_members (\n    photo_uid VARCHAR(42) PRIMARY KEY,\n    center_uid VARCHAR(42)\n);", "CREATE INDEX IF NOT EXISTS idx_similarity_matches_score ON similarity_matches (generation, score);", "CREATE INDEX IF NOT EXISTS idx_similarity_stack_members_center_uid ON similarity_stack_members (center_uid);"},
+	},
 }

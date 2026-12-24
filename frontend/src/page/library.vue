@@ -20,6 +20,7 @@
 <script>
 import Import from "page/library/import.vue";
 import Index from "page/library/index.vue";
+import Similarity from "page/library/similarity.vue";
 import Logs from "page/library/logs.vue";
 import { markRaw } from "vue";
 
@@ -59,6 +60,16 @@ export default {
         icon: "mdi-film",
         readonly: true,
         demo: true,
+      },
+      {
+        name: "library_similarity",
+        component: markRaw(Similarity),
+        label: this.$gettext("Duplicates and Similar Media"),
+        class: "",
+        path: "/similarity",
+        icon: "mdi-image-multiple",
+        readonly: true,
+        demo: false,
       },
       {
         name: "library_import",

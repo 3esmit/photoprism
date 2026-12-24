@@ -635,6 +635,22 @@ export default [
     },
   },
   {
+    name: "library_similarity",
+    path: "/similarity",
+    component: Library,
+    meta: { title: $gettext("Library"), requiresAuth: true, background: "background" },
+    props: { tab: "library_similarity" },
+    beforeEnter: (to, from, next) => {
+      if ($session.loginRequired()) {
+        next({ name: loginRoute });
+      } else if ($config.deny("files", "manage")) {
+        next({ name: $session.getDefaultRoute() });
+      } else {
+        next();
+      }
+    },
+  },
+  {
     name: "library_import",
     path: "/import",
     component: Library,

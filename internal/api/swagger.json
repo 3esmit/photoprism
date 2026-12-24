@@ -133,6 +133,55 @@
             },
             "type": "object"
         },
+        "api.similarityCatalogResponse": {
+            "properties": {
+                "algorithms": {
+                    "items": {
+                        "$ref": "#/definitions/similarity.Algorithm"
+                    },
+                    "type": "array"
+                },
+                "jobs": {
+                    "additionalProperties": {
+                        "$ref": "#/definitions/similarity.Status"
+                    },
+                    "type": "object"
+                },
+                "settings": {
+                    "items": {
+                        "$ref": "#/definitions/entity.SimilarityScan"
+                    },
+                    "type": "array"
+                }
+            },
+            "type": "object"
+        },
+        "api.similarityScanRequest": {
+            "properties": {
+                "incremental": {
+                    "type": "boolean"
+                },
+                "minimum": {
+                    "format": "float64",
+                    "type": "number"
+                }
+            },
+            "type": "object"
+        },
+        "api.similarityStackRequest": {
+            "properties": {
+                "filter": {
+                    "$ref": "#/definitions/similarity.Filter"
+                },
+                "versions": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                }
+            },
+            "type": "object"
+        },
         "authn.GrantType": {
             "enum": [
                 "",
@@ -2389,6 +2438,27 @@
                 },
                 "UserUID": {
                     "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "entity.SimilarityScan": {
+            "properties": {
+                "algorithm": {
+                    "type": "string"
+                },
+                "generation": {
+                    "type": "string"
+                },
+                "incremental": {
+                    "type": "boolean"
+                },
+                "manifest": {
+                    "type": "string"
+                },
+                "minimum": {
+                    "format": "float64",
+                    "type": "number"
                 }
             },
             "type": "object"
@@ -4919,6 +4989,183 @@
                 },
                 "Verified": {
                     "type": "boolean"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.Algorithm": {
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "minimum": {
+                    "format": "float64",
+                    "type": "number"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.Evidence": {
+            "properties": {
+                "algorithm": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "string"
+                },
+                "native": {
+                    "format": "float64",
+                    "type": "number"
+                },
+                "score": {
+                    "format": "float64",
+                    "type": "number"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.Filter": {
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "minimum": {
+                    "additionalProperties": {
+                        "format": "float64",
+                        "type": "number"
+                    },
+                    "type": "object"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "order": {
+                    "type": "string"
+                },
+                "quorum": {
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.Group": {
+            "properties": {
+                "center": {
+                    "$ref": "#/definitions/similarity.Item"
+                },
+                "members": {
+                    "items": {
+                        "$ref": "#/definitions/similarity.Member"
+                    },
+                    "type": "array"
+                },
+                "stacked": {
+                    "type": "boolean"
+                },
+                "version": {
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.Item": {
+            "properties": {
+                "copy": {
+                    "type": "boolean"
+                },
+                "fileUID": {
+                    "type": "string"
+                },
+                "hash": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "uid": {
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.Member": {
+            "properties": {
+                "copy": {
+                    "type": "boolean"
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/definitions/similarity.Evidence"
+                    },
+                    "type": "array"
+                },
+                "fileUID": {
+                    "type": "string"
+                },
+                "hash": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "mean": {
+                    "format": "float64",
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "uid": {
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.Result": {
+            "properties": {
+                "groups": {
+                    "items": {
+                        "$ref": "#/definitions/similarity.Group"
+                    },
+                    "type": "array"
+                },
+                "pending": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "similarity.Status": {
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "processed": {
+                    "type": "integer"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "integer"
                 }
             },
             "type": "object"
@@ -13431,6 +13678,445 @@
                 "summary": "saves the user app settings",
                 "tags": [
                     "Settings"
+                ]
+            }
+        },
+        "/api/v1/similarity": {
+            "get": {
+                "operationId": "SimilarityCatalog",
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.similarityCatalogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "returns the available algorithms, scan status and settings",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
+        "/api/v1/similarity/groups": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "operationId": "SearchSimilarityGroups",
+                "parameters": [
+                    {
+                        "description": "Thresholds, confirmation count, type, order and pagination",
+                        "in": "body",
+                        "name": "filter",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/similarity.Filter"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/similarity.Result"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "returns ranked groups for the specified thresholds",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
+        "/api/v1/similarity/scans/{id}": {
+            "delete": {
+                "operationId": "CancelSimilarityScan",
+                "parameters": [
+                    {
+                        "description": "Algorithm identifier",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "boolean"
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "cancels a running scan",
+                "tags": [
+                    "Library"
+                ]
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "operationId": "StartSimilarityScan",
+                "parameters": [
+                    {
+                        "description": "Algorithm identifier",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Minimum score and incremental indexing",
+                        "in": "body",
+                        "name": "settings",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.similarityScanRequest"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "string"
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "starts a scan for one algorithm",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
+        "/api/v1/similarity/stacks": {
+            "get": {
+                "operationId": "ListSimilarityStacks",
+                "parameters": [
+                    {
+                        "description": "First stack (default 0)",
+                        "in": "query",
+                        "name": "offset",
+                        "type": "integer"
+                    },
+                    {
+                        "description": "Stacks to return (default 100, maximum 1000)",
+                        "in": "query",
+                        "name": "count",
+                        "type": "integer"
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/similarity.Result"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "lists saved similarity stacks",
+                "tags": [
+                    "Library"
+                ]
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "operationId": "ApplySimilarityStacks",
+                "parameters": [
+                    {
+                        "description": "Previewed groups and thresholds",
+                        "in": "body",
+                        "name": "preview",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.similarityStackRequest"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "boolean"
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "saves the groups from a confirmed preview",
+                "tags": [
+                    "Library"
+                ]
+            }
+        },
+        "/api/v1/similarity/stacks/{uid}": {
+            "delete": {
+                "operationId": "UndoSimilarityStack",
+                "parameters": [
+                    {
+                        "description": "Center photo UID",
+                        "in": "path",
+                        "name": "uid",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "boolean"
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/i18n.Response"
+                        }
+                    }
+                },
+                "summary": "removes a saved similarity stack",
+                "tags": [
+                    "Library"
                 ]
             }
         },

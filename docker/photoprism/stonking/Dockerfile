@@ -96,6 +96,10 @@ RUN apt-get update && \
     cp /scripts/convert/policy.xml /etc/ImageMagick-7/policy.xml && \
     /scripts/cleanup.sh
 
+# Include the optional local similarity extractors when building this image.
+ARG WITH_SIMILARITY=false
+RUN if [ "$WITH_SIMILARITY" = "true" ]; then /scripts/install-similarity.sh; fi
+
 # Set default working directory.
 WORKDIR /photoprism
 

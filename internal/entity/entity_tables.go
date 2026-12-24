@@ -27,6 +27,10 @@ var schemaTables = map[string]bool{
 
 // Entities contains database entities and their table names.
 var Entities = Tables{
+	"similarity_scans":              &SimilarityScan{},
+	"similarity_prints":             &SimilarityPrint{},
+	"similarity_matches":            &SimilarityMatch{},
+	"similarity_stack_members":      &SimilarityStackMember{},
 	migrate.Migration{}.TableName(): &migrate.Migration{},
 	migrate.Version{}.TableName():   &migrate.Version{},
 	Error{}.TableName():             &Error{},

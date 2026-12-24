@@ -5,6 +5,12 @@ type TypeMap map[Type]string
 
 // TypeInfo contains human-readable descriptions for supported file formats
 var TypeInfo = TypeMap{
+	AudioMP3:        "MPEG Audio Layer III",
+	AudioWAV:        "Waveform Audio File Format",
+	AudioFLAC:       "Free Lossless Audio Codec",
+	AudioM4A:        "MPEG-4 Audio",
+	AudioOgg:        "Ogg Audio",
+	AudioOpus:       "Opus Audio",
 	ArchiveZip:      "ZIP Archive File",
 	DocumentPDF:     "Portable Document Format (PDF)",
 	ImageJpeg:       "Joint Photographic Experts Group (JPEG)",

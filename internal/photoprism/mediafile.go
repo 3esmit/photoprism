@@ -1273,6 +1273,8 @@ func (m *MediaFile) CheckType() error {
 	// Perform mime type checks for selected file types.
 	var valid bool
 	switch fileType {
+	case fs.AudioMP3, fs.AudioFLAC, fs.AudioWAV, fs.AudioM4A, fs.AudioOgg, fs.AudioOpus:
+		valid = strings.HasPrefix(mimeType, "audio/") || mimeType == "application/ogg" || fileType == fs.AudioM4A && mimeType == "video/mp4"
 	case fs.ImageJpeg:
 		valid = mimeType == header.ContentTypeJpeg
 	case fs.ImagePng:
@@ -1317,6 +1319,9 @@ func (m *MediaFile) CheckType() error {
 
 // MediaType returns the media content type, e.g. video, image, raw, or sidecar.
 func (m *MediaFile) MediaType() media.Type {
+	if fs.FileType(m.fileName) == fs.VideoTheora && strings.HasPrefix(m.BaseType(), "audio/") {
+		return media.Audio
+	}
 	return media.FromName(m.fileName)
 }
 
@@ -1507,9 +1512,12 @@ func (m *MediaFile) ExifSupported() bool {
 	return m.IsJpeg() || m.IsRaw() || m.IsHeif() || m.IsPng() || m.IsTiff() || m.IsPsd()
 }
 
+// IsAudio reports whether the original holds standalone audio.
+func (m *MediaFile) IsAudio() bool { return m.MediaType() == media.Audio }
+
 // IsMedia returns true if this is a media file (photo or video, not sidecar or other).
 func (m *MediaFile) IsMedia() bool {
-	return !m.IsThumb() && (m.IsImage() || m.IsRaw() || m.IsVideo() || m.IsVector() || m.IsDocument())
+	return !m.IsThumb() && (m.IsAudio() || m.IsImage() || m.IsRaw() || m.IsVideo() || m.IsVector() || m.IsDocument())
 }
 
 // PreviewImage returns the media file itself if it is already a JPEG/PNG, or

@@ -178,4 +178,10 @@ var DialectSQLite3 = Migrations{
 		Stage:      "main",
 		Statements: []string{"DELETE FROM auth_users_settings WHERE user_uid IS NULL OR LENGTH(CAST(user_uid AS BLOB)) = 0 OR (NOT EXISTS (SELECT 1 FROM auth_users u WHERE u.user_uid = auth_users_settings.user_uid) AND NOT EXISTS (SELECT 1 FROM auth_users u WHERE CAST(u.user_uid AS BLOB) = CAST(auth_users_settings.user_uid AS BLOB)));"},
 	},
+	{
+		ID:         "20261209-000001",
+		Dialect:    "sqlite3",
+		Stage:      "main",
+		Statements: []string{"CREATE TABLE IF NOT EXISTS similarity_scans (\n    algorithm TEXT PRIMARY KEY,\n    generation TEXT,\n    manifest TEXT,\n    minimum REAL,\n    incremental BOOLEAN\n);", "CREATE TABLE IF NOT EXISTS similarity_prints (\n    algorithm TEXT NOT NULL,\n    file_uid TEXT NOT NULL,\n    revision TEXT,\n    data BLOB,\n    PRIMARY KEY (algorithm, file_uid)\n);", "CREATE TABLE IF NOT EXISTS similarity_matches (\n    generation TEXT NOT NULL,\n    left_uid TEXT NOT NULL,\n    right_uid TEXT NOT NULL,\n    left_hash TEXT,\n    right_hash TEXT,\n    algorithm TEXT,\n    score REAL,\n    native REAL,\n    detail TEXT,\n    PRIMARY KEY (generation, left_uid, right_uid)\n);", "CREATE TABLE IF NOT EXISTS similarity_stack_members (\n    photo_uid TEXT PRIMARY KEY,\n    center_uid TEXT\n);", "CREATE INDEX IF NOT EXISTS idx_similarity_matches_score ON similarity_matches (generation, score);", "CREATE INDEX IF NOT EXISTS idx_similarity_stack_members_center_uid ON similarity_stack_members (center_uid);"},
+	},
 }

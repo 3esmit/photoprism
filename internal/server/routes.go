@@ -106,6 +106,7 @@ func registerRoutes(router *gin.Engine, conf *config.Config) {
 	// Index and Import.
 	api.StartImport(APIv1)
 	api.CancelImport(APIv1)
+	api.Similarity(APIv1)
 	api.StartIndexing(APIv1)
 	api.CancelIndexing(APIv1)
 

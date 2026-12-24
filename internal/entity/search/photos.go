@@ -830,7 +830,16 @@ func searchPhotos(frm form.SearchPhotos, sess *entity.Session, resultCols string
 
 	// Find stacks only.
 	if frm.Stack {
-		s = s.Where("photos.id IN (SELECT a.photo_id FROM files a JOIN files b ON a.id != b.id AND a.photo_id = b.photo_id AND a.file_type = b.file_type WHERE a.file_type='jpg')")
+		native := "photos.id IN (SELECT a.photo_id FROM files a JOIN files b ON a.id != b.id AND a.photo_id = b.photo_id AND a.file_type = b.file_type WHERE a.file_type='jpg')"
+		if shared || frm.Scope != "" {
+			s = s.Where(native)
+		} else {
+			members := ScopeVisiblePhotos(Db().Table("photos"), sess).
+				Joins("JOIN similarity_stack_members AS m ON m.photo_uid = photos.photo_uid").
+				Where("photos.deleted_at IS NULL AND m.center_uid <> m.photo_uid").
+				Select("m.center_uid")
+			s = s.Where(native+" OR photos.photo_uid IN (?)", members)
+		}
 	}
 
 	// Find photos in albums or not in an album, unless search results are limited to a scope.
