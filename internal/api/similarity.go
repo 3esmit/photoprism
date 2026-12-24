@@ -9,6 +9,7 @@ import (
 
 	"github.com/photoprism/photoprism/internal/auth/acl"
 	"github.com/photoprism/photoprism/internal/entity"
+	"github.com/photoprism/photoprism/internal/entity/search"
 	"github.com/photoprism/photoprism/internal/photoprism/get"
 	"github.com/photoprism/photoprism/internal/similarity"
 )
@@ -28,6 +29,8 @@ func Similarity(router *gin.RouterGroup) {
 	group.POST("/scans/:id", StartSimilarityScan)
 	group.DELETE("/scans/:id", CancelSimilarityScan)
 	group.POST("/groups", SearchSimilarityGroups)
+	group.POST("/duplicates/shortcuts/preview", PreviewWindowsShortcuts)
+	group.POST("/duplicates/shortcuts/apply", ApplyWindowsShortcuts)
 	group.POST("/pairs/dhash", SearchDHashPairs)
 	group.POST("/pairs/photos", SearchPhotoPairs)
 	group.GET("/pairs/photos/progress/:id", PhotoPairProgress)
@@ -126,9 +129,10 @@ type similarityStackRequest struct {
 }
 
 type similarityCatalogResponse struct {
-	Algorithms []similarity.Algorithm
-	Jobs       map[string]similarity.Status
-	Settings   []entity.SimilarityScan
+	WindowsShortcuts bool
+	Algorithms       []similarity.Algorithm
+	Jobs             map[string]similarity.Status
+	Settings         []entity.SimilarityScan
 }
 
 // SimilarityCatalog returns the available algorithms, scan status and settings.
@@ -150,7 +154,12 @@ func SimilarityCatalog(c *gin.Context) {
 		AbortUnexpectedError(c)
 		return
 	}
-	c.JSON(http.StatusOK, similarityCatalogResponse{similarity.Catalog, similarity.Progress(), settings})
+	conf := get.Config()
+	shortcuts := !conf.ReadOnly() && featureDelete.Enabled() && !s.Denies(acl.ResourceFiles, acl.ActionDelete) &&
+		search.PhotoSessionSeesEverything(s) && similarity.WindowsShortcutsReady(conf.StoragePath())
+	c.JSON(http.StatusOK, similarityCatalogResponse{
+		WindowsShortcuts: shortcuts, Algorithms: similarity.Catalog, Jobs: similarity.Progress(), Settings: settings,
+	})
 }
 
 // StartSimilarityScan starts a scan for one algorithm.

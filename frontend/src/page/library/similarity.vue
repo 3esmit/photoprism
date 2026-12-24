@@ -95,6 +95,8 @@
       {{ $gettext("Run these scans to cover the requested thresholds.") }} {{ pending.join(", ") }}
       <v-btn size="small" @click="runPending">{{ $gettext("Run Scans") }}</v-btn>
     </v-alert>
+    <v-btn v-if="windowsShortcuts && !saved && selected.includes('sha1')" class="mt-4" :disabled="busy" @click="$refs.shortcuts.open()">{{ $gettext("Review all exact copies") }}</v-btn>
+    <windows-shortcuts ref="shortcuts" @applied="refresh(false)" />
     <v-progress-linear v-if="busy" indeterminate />
     <v-alert v-if="bulkResult" type="success" density="compact" closable class="mt-4">
       {{ $gettext("Stacks changed") }} {{ bulkResult.Groups }} · {{ $gettext("Files added") }} {{ bulkResult.Added }} · {{ $gettext("Skipped") }} {{ bulkResult.Skipped }}
@@ -137,6 +139,7 @@
             </template>
           </v-list-item>
         </v-list>
+        <v-btn v-if="windowsShortcuts && !saved && group.Members.some(m => m.Copy && m.Hash === group.Center.Hash)" :disabled="busy" class="me-2" @click="$refs.shortcuts.open(group.Center.Hash)">{{ $gettext("Review Windows shortcuts") }}</v-btn>
         <similarity-compare :items="[group.Center,...group.Members]" :filter="saved ? null : filter" />
         <span v-if="group.Stacked">{{ $gettext("Already stacked") }}</span>
         <span v-else-if="!saved && !eligibleMembers(group).length" class="text-caption">{{ stackReason(group) }}</span>
@@ -178,16 +181,17 @@ import StackFilter from "./stack-filter.vue";
 import SimilarityCompare from "./similarity-compare.vue";
 import api from "common/api";
 import PhotoPairs from "./photo-pairs.vue";
+import WindowsShortcuts from "./windows-shortcuts.vue";
 
 export default {
   name: "PPageLibrarySimilarity",
-  components: { PhotoPairs, ScoreRange, StackFilter, SimilarityCompare },
+  components: { PhotoPairs, ScoreRange, StackFilter, SimilarityCompare, WindowsShortcuts },
   data() {
     return {
       algorithms: [], jobs: {}, minimum: {}, searchMinimum: {}, searchMaximum: {}, stackMode: "all", preferred: {}, incremental: {}, collapsed: [],
       selected: ["sha1", "pdq"], selectionByKind: {}, quorum: 1, kind: "all", order: "match",
       page: 1, count: 25, total: 0, groups: [], pending: [],
-      partial: [], chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
+      partial: [], windowsShortcuts: false, chosenGroup:null, chosenDefault:"", bulkDialog:false, bulkResult:null,
       view: "groups", pairSource: "", preview: false, saved: false, busy: false, searched: false,
       error: "", timer: null, filter: null, revision: 0, disposed: false,
       types: [
@@ -412,6 +416,7 @@ export default {
         }
         const finished = Object.entries(this.jobs).some(([id, job]) => job.State === "running" && data.Jobs[id]?.State !== "running");
         this.jobs = data.Jobs;
+        this.windowsShortcuts = !!data.WindowsShortcuts;
         if (initial) {
           this.algorithms = data.Algorithms;
           for (const algorithm of this.algorithms) {
